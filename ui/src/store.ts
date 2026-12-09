@@ -104,6 +104,7 @@ export function canConfirm(s: Pick<Store, 'transport' | 'range' | 'snapshot'>) {
 export function confirmBlocked(s: Pick<Store, 'transport' | 'range' | 'snapshot'>) {
   if (s.range.from) return 'Switch back to all commits to confirm.'
   if (s.snapshot?.publish && !connected(s.transport)) return 'Needs `gh-prv-local` running (not an export).'
+  if (s.snapshot?.publish && s.snapshot.detached) return `HEAD is detached: check out ${s.snapshot.head.name} to push it.`
   return null
 }
 

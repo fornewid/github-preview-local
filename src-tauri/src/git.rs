@@ -311,16 +311,15 @@ fn started_from(git: &Git, rm: &str, default: &str, head_sha: &str, head_name: &
 /// The one branch whose tip is `sha`: a local branch, else a branch of `remote` (none when several
 /// are, or the remote's HEAD only).
 fn branch_at(git: &Git, remote: Option<&str>, sha: &str) -> Option<String> {
-    let one = |pattern: &str, strip: &str| -> Option<String> {
-        let out = git.line(&["for-each-ref", "--points-at", sha, "--format=%(refname)", pattern])?;
-        let names: Vec<&str> = out.lines().filter_map(|r| r.strip_prefix(strip)).filter(|n| *n != "HEAD").collect();
-        (names.len() == 1).then(|| names[0].to_string())
+    let names = |prefix: &str| -> Vec<String> {
+        let out = git.line(&["for-each-ref", "--points-at", sha, "--format=%(refname)", prefix]).unwrap_or_default();
+        out.lines().filter_map(|r| r.strip_prefix(prefix)).filter(|n| *n != "HEAD").map(String::from).collect()
     };
-    one("refs/heads/", "refs/heads/").or_else(|| {
-        let rm = remote?;
-        let prefix = format!("refs/remotes/{rm}/");
-        one(&prefix, &prefix)
-    })
+    let mut found = names("refs/heads/");
+    if found.is_empty() {
+        found = remote.map(|rm| names(&format!("refs/remotes/{rm}/"))).unwrap_or_default();
+    }
+    (found.len() == 1).then(|| found.remove(0))
 }
 
 fn resolve_base(git: &Git, remote: Option<&str>, arg: Option<&str>) -> Result<(String, String), String> {
@@ -728,8 +727,10 @@ pub fn snapshot(git: &Git, opts: &Options, range: &RangeInfo) -> Result<Resolved
     let head_sha = git
         .line(&["rev-parse", "--verify", &format!("{head_ref}^{{commit}}")])
         .ok_or_else(|| format!("head ref `{head_ref}` not found"))?;
+    let checked_out = (head_ref == "HEAD").then(|| git.line(&["symbolic-ref", "--short", "-q", "HEAD"])).flatten();
+    let detached = head_ref == "HEAD" && checked_out.is_none();
     let head_name = if head_ref == "HEAD" {
-        git.line(&["symbolic-ref", "--short", "-q", "HEAD"])
+        checked_out
             .or_else(|| {
                 // A detached HEAD at the tip of one branch (a worktree that checked out the commit,
                 // not the branch) is that branch, as its pull request would be.
@@ -764,8 +765,8 @@ pub fn snapshot(git: &Git, opts: &Options, range: &RangeInfo) -> Result<Resolved
     // Offline (the default branch could not be fetched): the guess uses the last fetched state.
     let online = fetch_base(&base_ref, &base_name, &mut warnings);
     // No --base: a branch started from a release or epic branch compares with that branch, as its
-    // pull request would (the default branch would show that branch's commits too). Only for a
-    // checked-out branch (not --head, not a detached HEAD), after the default branch is fetched.
+    // pull request would (the default branch would show that branch's commits too). Only for HEAD
+    // on a branch (checked out, or detached at its tip; not --head), after the default branch is fetched.
     let mut guessed_base = false;
     let on_branch = head_ref == "HEAD" && head_name != head_sha[..7] && head_name != base_name;
     if opts.base.is_none() && on_branch {
@@ -904,6 +905,7 @@ pub fn snapshot(git: &Git, opts: &Options, range: &RangeInfo) -> Result<Resolved
         existing_pr: None,
         publish: opts.publish,
         guessed_base,
+        detached,
         nothing,
     };
     Ok(Resolved { snapshot, ends, remote })
@@ -1334,7 +1336,7 @@ mod tests {
         let opts = Options { fetch: false, ..Default::default() };
         let r = snapshot(&git, &opts, &RangeInfo::default()).unwrap();
         assert_eq!((r.snapshot.base.name.as_str(), r.snapshot.commits.len()), ("release/1", 1));
-        assert!(r.snapshot.guessed_base);
+        assert!(r.snapshot.guessed_base && !r.snapshot.detached);
         assert!(r.snapshot.warnings.iter().any(|w| w.contains("`release/1`, the branch `work` was started from")));
         // Its own branch under a prefix is not the base either.
         run(&["update-ref", "refs/remotes/origin/me/work", &c5]);
@@ -1368,8 +1370,13 @@ mod tests {
         let r = snapshot(&git, &opts, &RangeInfo::default()).unwrap();
         assert_eq!((r.snapshot.head.name.as_str(), r.snapshot.base.name.as_str()), ("work", "release/1"));
         assert!(r.snapshot.warnings.iter().any(|w| w.contains("detached at the tip of `work`")), "{:?}", r.snapshot.warnings);
+        assert!(r.snapshot.detached);
         run(&["checkout", "-q", "--detach", &c3]);
         assert_eq!(snapshot(&git, &opts, &RangeInfo::default()).unwrap().snapshot.head.name, "release/1");
+        // Two local branches there: neither (not the one on origin either).
+        run(&["branch", "twin", &c5]);
+        run(&["checkout", "-q", "--detach", &c5]);
+        assert_eq!(snapshot(&git, &opts, &RangeInfo::default()).unwrap().snapshot.head.name, c5[..7]);
         run(&["checkout", "-q", "--detach", &c8]);
         assert_eq!(snapshot(&git, &opts, &RangeInfo::default()).unwrap().snapshot.head.name, c8[..7]);
     }

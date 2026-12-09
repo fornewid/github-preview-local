@@ -14,6 +14,7 @@ Open the user's review of the branch being worked on, then act on it.
    current folder. If several branches have work and it is not clear which one the user means, ask.
 2. **Run** `gh-prv-local -C <that folder> $ARGUMENTS` **in the background** (it waits for the
    user's review in a browser tab or window) and wait for it to finish. Its stdout is the result.
+   Run it as that one command (no `cd` or variables before it), the folder in single quotes.
 
 The result's first line names the branches compared (`head` → `base`). If the repository has rules
 for a pull request's base branch and they name another one, tell the user, and run the next rounds

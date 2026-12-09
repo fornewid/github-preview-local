@@ -103,6 +103,8 @@ pub struct Snapshot {
     pub publish: bool,
     /// The base was not given (--base) but taken as the branch head was started from.
     pub guessed_base: bool,
+    /// HEAD is detached (compared as the branch at its tip, if any): Confirm cannot push it.
+    pub detached: bool,
     /// Head has nothing to review against base (no commits, no changes): why, and where to look.
     pub nothing: Option<NothingToReview>,
 }
