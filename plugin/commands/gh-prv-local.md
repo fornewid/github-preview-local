@@ -6,20 +6,24 @@ allowed-tools: Bash(gh-prv-local:*)
 
 ## Pull request preview review
 
-!`gh-prv-local $ARGUMENTS`
+Open the user's review of the branch being worked on, then act on it.
 
-## Your task
+1. **Pick the folder** of that branch: the checkout or worktree where the changes to review were
+   made or committed in this session. It is not always the session's current folder (that follows
+   the last worktree you entered, even a scratch one). Without such work in this session, use the
+   current folder. If several branches have work and it is not clear which one the user means, ask.
+2. **Run** `gh-prv-local -C <that folder> $ARGUMENTS` **in the background** (it waits for the
+   user's review in a browser tab or window) and wait for it to finish. Its stdout is the result.
 
-The block above is the result of the user's review in the pull request preview (browser tab or
-window). Its first line names the branches compared (`head` → `base`). If the repository has rules
+The result's first line names the branches compared (`head` → `base`). If the repository has rules
 for a pull request's base branch and they name another one, tell the user, and run the next rounds
 with `--base <branch>` added. Review rounds repeat until the user confirms or stops:
 
 - **Changes requested / Review comments**: address every comment (each lists the file, line and
   code it refers to). Make the code changes, commit them if the branch was committed before, then
   briefly summarize what you changed per comment. Then open the next round yourself, without
-  asking: run exactly `gh-prv-local $ARGUMENTS` (plus any `--base` chosen above) again **in the background** (it waits for the
-  user's review), wait for it to finish, and handle its result by these same rules. Ask the user
+  asking: run the same `gh-prv-local -C <folder> $ARGUMENTS` (plus any `--base` chosen above)
+  again **in the background**, wait for it to finish, and handle its result by these same rules. Ask the user
   instead of opening the next round when a comment cannot be addressed without their decision, or
   when a round brings back a comment you already addressed.
 - **Confirmed**: the user approved the changes and the review rounds end; nothing was pushed. Tell

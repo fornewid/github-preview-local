@@ -17,6 +17,9 @@ https://github.com/fornewid/github-preview-local#install
 
 ## Run it
 
+Run it for the branch being worked on: when that branch is in another worktree than the current
+folder (or you have since entered a scratch one), pass `-C <that worktree>`.
+
 It runs until the user submits a review (or closes the tab or window), which can take longer than
 a foreground command timeout. Run it **in the background** and wait for it to finish. It prints the
 page's address on stderr; if no browser opened (e.g. no display), give the user that address:
