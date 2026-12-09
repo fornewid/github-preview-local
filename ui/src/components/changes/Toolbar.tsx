@@ -25,7 +25,7 @@ import {
   TextInput,
 } from '@primer/react'
 import { KeybindingHint } from '@primer/react/experimental'
-import { canConfirm, useOpenPr, useStore } from '../../store'
+import { confirmBlocked, useOpenPr, useStore } from '../../store'
 import { connected } from '../../transport'
 import type { Commit, ReviewEvent } from '../../types'
 import { commitAuthors, isViewed, plural, shortDate } from '../../diff/util'
@@ -487,8 +487,8 @@ function ReviewForm({ onClose }: { onClose: () => void }) {
   const setEvent = (v: ReviewEvent) => setReviewDraft({ event: v })
   const setDraft = (v: boolean) => setReviewDraft({ draft: v })
   const setError = (v: string | null) => setReviewDraft({ error: v })
-  const canPublish = connected(transport)
-  const confirmable = canConfirm({ transport, range, snapshot: s })
+  const blockedBy = confirmBlocked({ transport, range, snapshot: s })
+  const confirmable = !blockedBy
   // Without --publish, Confirm is an approval like the others: no push, no pull request lookup.
   const publishing = event === 'CONFIRM' && !!s.publish
   const blocked =
@@ -541,15 +541,12 @@ function ReviewForm({ onClose }: { onClose: () => void }) {
             />
             <FormControl.Label>Confirm</FormControl.Label>
             <FormControl.Caption>
-              {range.from
-                ? 'Switch back to all commits to confirm.'
-                : !s.publish
+              {blockedBy ??
+                (!s.publish
                   ? 'Submit feedback and approve these changes. Nothing is pushed.'
-                  : !canPublish
-                    ? 'Needs `gh-prv-local` running (not an export).'
-                    : pr
-                      ? `Push ${s.head.name} to the existing pull request #${pr.number}.`
-                      : `Push ${s.head.name} and open a pull request into ${s.base.name}.`}
+                  : pr
+                    ? `Push ${s.head.name} to the existing pull request #${pr.number}.`
+                    : `Push ${s.head.name} and open a pull request into ${s.base.name}.`)}
             </FormControl.Caption>
           </FormControl>
           {event === 'CONFIRM' && !publishing && (s.dirty || (checks.total > 0 && (checks.failed > 0 || checks.idle > 0))) && (

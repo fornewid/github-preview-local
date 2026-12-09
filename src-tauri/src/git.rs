@@ -308,6 +308,21 @@ fn started_from(git: &Git, rm: &str, default: &str, head_sha: &str, head_name: &
     found.iter().find(|f| f.1 > 0).map(|(_, _, name, _)| StartedFrom::Maybe(name.clone()))
 }
 
+/// The one branch whose tip is `sha`: a local branch, else a branch of `remote` (none when several
+/// are, or the remote's HEAD only).
+fn branch_at(git: &Git, remote: Option<&str>, sha: &str) -> Option<String> {
+    let one = |pattern: &str, strip: &str| -> Option<String> {
+        let out = git.line(&["for-each-ref", "--points-at", sha, "--format=%(refname)", pattern])?;
+        let names: Vec<&str> = out.lines().filter_map(|r| r.strip_prefix(strip)).filter(|n| *n != "HEAD").collect();
+        (names.len() == 1).then(|| names[0].to_string())
+    };
+    one("refs/heads/", "refs/heads/").or_else(|| {
+        let rm = remote?;
+        let prefix = format!("refs/remotes/{rm}/");
+        one(&prefix, &prefix)
+    })
+}
+
 fn resolve_base(git: &Git, remote: Option<&str>, arg: Option<&str>) -> Result<(String, String), String> {
     let strip = |r: &str| -> String {
         match remote {
@@ -714,7 +729,15 @@ pub fn snapshot(git: &Git, opts: &Options, range: &RangeInfo) -> Result<Resolved
         .line(&["rev-parse", "--verify", &format!("{head_ref}^{{commit}}")])
         .ok_or_else(|| format!("head ref `{head_ref}` not found"))?;
     let head_name = if head_ref == "HEAD" {
-        git.line(&["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_else(|| head_sha[..7].to_string())
+        git.line(&["symbolic-ref", "--short", "-q", "HEAD"])
+            .or_else(|| {
+                // A detached HEAD at the tip of one branch (a worktree that checked out the commit,
+                // not the branch) is that branch, as its pull request would be.
+                let name = branch_at(git, remote.as_deref(), &head_sha)?;
+                warnings.push(format!("HEAD is detached at the tip of `{name}`; comparing it as that branch."));
+                Some(name)
+            })
+            .unwrap_or_else(|| head_sha[..7].to_string())
     } else {
         head_ref.clone()
     };
@@ -1339,6 +1362,16 @@ mod tests {
         let r = snapshot(&git, &opts, &RangeInfo::default()).unwrap();
         assert_eq!((r.snapshot.base.name.as_str(), r.snapshot.commits.len()), ("main", 1));
         assert!(r.snapshot.warnings.is_empty(), "{:?}", r.snapshot.warnings);
+        // A detached HEAD at a branch's tip is that branch (its base guessed the same way); a
+        // remote branch counts when no local one is there; at no tip it stays the commit.
+        run(&["checkout", "-q", "--detach", &c5]);
+        let r = snapshot(&git, &opts, &RangeInfo::default()).unwrap();
+        assert_eq!((r.snapshot.head.name.as_str(), r.snapshot.base.name.as_str()), ("work", "release/1"));
+        assert!(r.snapshot.warnings.iter().any(|w| w.contains("detached at the tip of `work`")), "{:?}", r.snapshot.warnings);
+        run(&["checkout", "-q", "--detach", &c3]);
+        assert_eq!(snapshot(&git, &opts, &RangeInfo::default()).unwrap().snapshot.head.name, "release/1");
+        run(&["checkout", "-q", "--detach", &c8]);
+        assert_eq!(snapshot(&git, &opts, &RangeInfo::default()).unwrap().snapshot.head.name, c8[..7]);
     }
 
     #[test]

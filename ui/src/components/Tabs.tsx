@@ -14,7 +14,7 @@ import {
   XCircleFillIcon,
 } from '@primer/octicons-react'
 import { ActionList, ActionMenu, Button, IconButton } from '@primer/react'
-import { canConfirm, useOpenPr, useStore } from '../store'
+import { confirmBlocked, useOpenPr, useStore } from '../store'
 import { connected } from '../transport'
 import { Avatar, CopyButton, copyText } from './common'
 import { ChecksStatusBadge, ConflictsBadge, conflictsText, confirmLabel, useChecksSummary } from './PageHeader'
@@ -47,7 +47,7 @@ export function ConversationTab() {
   const transport = useStore((st) => st.transport)
   const range = useStore((st) => st.range)
   const pr = useOpenPr()
-  const confirmable = canConfirm({ transport, range, snapshot: s })
+  const blockedBy = confirmBlocked({ transport, range, snapshot: s })
   const checks = useChecksSummary()
   const conflicts = conflictsText(s.conflicts, (files) => files.slice(0, 5).join(', '))
   return (
@@ -114,7 +114,7 @@ export function ConversationTab() {
             <div className="MergeBox-row MergeBox-actions">
               <Button
                 variant="primary"
-                disabled={!confirmable}
+                disabled={!!blockedBy}
                 onClick={() => {
                   setTab('files')
                   openReview('CONFIRM')
@@ -122,6 +122,7 @@ export function ConversationTab() {
               >
                 {confirmLabel(pr, s.publish)}
               </Button>
+              {blockedBy && <span className="MergeBox-sub">{blockedBy}</span>}
             </div>
           </div>
         </div>

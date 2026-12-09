@@ -97,7 +97,14 @@ function loadSettings(): Settings {
  * pull request, which needs gh-prv-local running (not an export).
  */
 export function canConfirm(s: Pick<Store, 'transport' | 'range' | 'snapshot'>) {
-  return !s.range.from && (!s.snapshot?.publish || connected(s.transport))
+  return !confirmBlocked(s)
+}
+
+/** Why Confirm cannot be chosen, said next to it (null when it can). */
+export function confirmBlocked(s: Pick<Store, 'transport' | 'range' | 'snapshot'>) {
+  if (s.range.from) return 'Switch back to all commits to confirm.'
+  if (s.snapshot?.publish && !connected(s.transport)) return 'Needs `gh-prv-local` running (not an export).'
+  return null
 }
 
 /** The pull request already open for this branch: as looked up for Confirm, else from the snapshot. */
