@@ -727,10 +727,10 @@ pub fn snapshot(git: &Git, opts: &Options, range: &RangeInfo) -> Result<Resolved
     let head_sha = git
         .line(&["rev-parse", "--verify", &format!("{head_ref}^{{commit}}")])
         .ok_or_else(|| format!("head ref `{head_ref}` not found"))?;
-    let checked_out = (head_ref == "HEAD").then(|| git.line(&["symbolic-ref", "--short", "-q", "HEAD"])).flatten();
-    let detached = head_ref == "HEAD" && checked_out.is_none();
+    let current = git.line(&["symbolic-ref", "--short", "-q", "HEAD"]);
     let head_name = if head_ref == "HEAD" {
-        checked_out
+        current
+            .clone()
             .or_else(|| {
                 // A detached HEAD at the tip of one branch (a worktree that checked out the commit,
                 // not the branch) is that branch, as its pull request would be.
@@ -880,6 +880,7 @@ pub fn snapshot(git: &Git, opts: &Options, range: &RangeInfo) -> Result<Resolved
         CODEOWNERS.iter().find_map(|p| blob_text(git, &base_sha, &base_modes, p).map(|t| (p.to_string(), t)));
     // Committed changes only: uncommitted work is not part of the merge.
     let conflicts = if range.from.is_none() && !opts.uncommitted { merge_conflicts(git, &base_sha, &head_sha) } else { None };
+    let checked_out = current.as_deref() == Some(head_name.as_str());
     let snapshot = Snapshot {
         repo: RepoInfo {
             name: repo_name,
@@ -905,7 +906,7 @@ pub fn snapshot(git: &Git, opts: &Options, range: &RangeInfo) -> Result<Resolved
         existing_pr: None,
         publish: opts.publish,
         guessed_base,
-        detached,
+        checked_out,
         nothing,
     };
     Ok(Resolved { snapshot, ends, remote })
@@ -1336,7 +1337,7 @@ mod tests {
         let opts = Options { fetch: false, ..Default::default() };
         let r = snapshot(&git, &opts, &RangeInfo::default()).unwrap();
         assert_eq!((r.snapshot.base.name.as_str(), r.snapshot.commits.len()), ("release/1", 1));
-        assert!(r.snapshot.guessed_base && !r.snapshot.detached);
+        assert!(r.snapshot.guessed_base && r.snapshot.checked_out);
         assert!(r.snapshot.warnings.iter().any(|w| w.contains("`release/1`, the branch `work` was started from")));
         // Its own branch under a prefix is not the base either.
         run(&["update-ref", "refs/remotes/origin/me/work", &c5]);
@@ -1370,7 +1371,7 @@ mod tests {
         let r = snapshot(&git, &opts, &RangeInfo::default()).unwrap();
         assert_eq!((r.snapshot.head.name.as_str(), r.snapshot.base.name.as_str()), ("work", "release/1"));
         assert!(r.snapshot.warnings.iter().any(|w| w.contains("detached at the tip of `work`")), "{:?}", r.snapshot.warnings);
-        assert!(r.snapshot.detached);
+        assert!(!r.snapshot.checked_out);
         run(&["checkout", "-q", "--detach", &c3]);
         assert_eq!(snapshot(&git, &opts, &RangeInfo::default()).unwrap().snapshot.head.name, "release/1");
         // Two local branches there: neither (not the one on origin either).

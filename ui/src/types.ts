@@ -88,8 +88,8 @@ export interface Snapshot {
   publish?: boolean
   /** The base was not given (--base) but taken as the branch head was started from. */
   guessedBase?: boolean
-  /** HEAD is detached (compared as the branch at its tip, if any): Confirm cannot push it. */
-  detached?: boolean
+  /** Head is the checked-out branch: the only one Confirm can push (`--publish`). */
+  checkedOut?: boolean
   /** No commits and no changes against base: why, and other worktrees with something to review. */
   nothing?: NothingToReview | null
 }
