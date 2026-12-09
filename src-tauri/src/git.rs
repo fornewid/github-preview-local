@@ -728,21 +728,6 @@ pub fn snapshot(git: &Git, opts: &Options, range: &RangeInfo) -> Result<Resolved
         .line(&["rev-parse", "--verify", &format!("{head_ref}^{{commit}}")])
         .ok_or_else(|| format!("head ref `{head_ref}` not found"))?;
     let current = git.line(&["symbolic-ref", "--short", "-q", "HEAD"]);
-    let head_name = if head_ref == "HEAD" {
-        current
-            .clone()
-            .or_else(|| {
-                // A detached HEAD at the tip of one branch (a worktree that checked out the commit,
-                // not the branch) is that branch, as its pull request would be.
-                let name = branch_at(git, remote.as_deref(), &head_sha)?;
-                warnings.push(format!("HEAD is detached at the tip of `{name}`; comparing it as that branch."));
-                Some(name)
-            })
-            .unwrap_or_else(|| head_sha[..7].to_string())
-    } else {
-        head_ref.clone()
-    };
-
     // Base (+ fetch so the comparison matches what GitHub would show)
     let (mut base_ref, mut base_name) = resolve_base(git, remote.as_deref(), opts.base.as_deref())?;
     // False when the fetch failed (the last fetched state stays).
@@ -764,6 +749,21 @@ pub fn snapshot(git: &Git, opts: &Options, range: &RangeInfo) -> Result<Resolved
     };
     // Offline (the default branch could not be fetched): the guess uses the last fetched state.
     let online = fetch_base(&base_ref, &base_name, &mut warnings);
+    let head_name = if head_ref == "HEAD" {
+        current
+            .clone()
+            .or_else(|| {
+                // A detached HEAD at the tip of one branch (a worktree that checked out the commit,
+                // not the branch) is that branch, as its pull request would be. After the base is
+                // fetched: a stale origin/<base> at HEAD is not the base's tip any more.
+                let name = branch_at(git, remote.as_deref(), &head_sha)?;
+                warnings.push(format!("HEAD is detached at the tip of `{name}`; comparing it as that branch."));
+                Some(name)
+            })
+            .unwrap_or_else(|| head_sha[..7].to_string())
+    } else {
+        head_ref.clone()
+    };
     // No --base: a branch started from a release or epic branch compares with that branch, as its
     // pull request would (the default branch would show that branch's commits too). Only for HEAD
     // on a branch (checked out, or detached at its tip; not --head), after the default branch is fetched.
