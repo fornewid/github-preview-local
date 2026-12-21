@@ -12,6 +12,7 @@ import type {
   PublishResult,
   ReviewResult,
   Snapshot,
+  UpdateInfo,
 } from './types'
 import { contentKey, sidePath, type ContentSide } from './diff/util'
 
@@ -67,6 +68,10 @@ export interface Transport {
   openInEditor(path: string): Promise<void>
   /** Zooms the native window like a browser (no-op in a browser, which zooms by itself). */
   setZoom(scale: number): Promise<void>
+  /** A newer release of gh-prv-local, if the CLI found one (not in an export). */
+  checkUpdate?(): Promise<UpdateInfo | null>
+  /** Installs that release; the answer is what the update said. */
+  installUpdate?(version: string): Promise<string>
   /** A browser tab: the CLI stopped (Ctrl-C, or it ended) without the review being submitted here. */
   onGone?(cb: () => void): void
 }
@@ -126,6 +131,8 @@ function createNative(): Transport {
     publish: (req) => invoke<PublishResult>('publish', { req }),
     submit: (result, markdown) => invoke<void>('submit_review', { result, markdown }),
     openInEditor: (path) => invoke<void>('open_in_editor', { path }),
+    checkUpdate: async () => (await invoke<UpdateInfo | null>('check_update')) ?? null,
+    installUpdate: (version) => invoke<string>('install_update', { version }),
     setZoom: (scale) => invoke<void>('set_zoom', { scale }),
   }
 }
@@ -237,6 +244,8 @@ async function createHttp(): Promise<Transport> {
       done = true
     },
     openInEditor: (path) => call<void>('open_in_editor', { path }),
+    checkUpdate: async () => (await call<UpdateInfo | null>('check_update')) ?? null,
+    installUpdate: (version) => call<string>('install_update', { version }),
     setZoom: async () => {},
     onGone: (cb) => {
       goneHandler = cb

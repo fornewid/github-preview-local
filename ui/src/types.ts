@@ -94,6 +94,12 @@ export interface Snapshot {
   nothing?: NothingToReview | null
 }
 
+/** A release newer than the running gh-prv-local. */
+export interface UpdateInfo {
+  current: string
+  latest: string
+}
+
 export interface NothingToReview {
   /** Head is the base branch itself. */
   onBase: boolean

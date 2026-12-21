@@ -76,6 +76,14 @@ pub struct ExistingPr {
     pub state: String,
 }
 
+/// A release newer than this program, for the page's notice.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub current: String,
+    pub latest: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {

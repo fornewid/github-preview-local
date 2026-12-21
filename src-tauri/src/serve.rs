@@ -484,6 +484,8 @@ impl Server {
                 Ok(Value::Null)
             }
             "open_in_editor" => to_json(st.open_in_editor(&need("path")?)),
+            "check_update" => to_json(Ok(st.check_update())),
+            "install_update" => to_json(st.install_update(&need("version")?)),
             _ => Err(format!("unknown call `{name}`")),
         }
     }

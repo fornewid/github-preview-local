@@ -10,6 +10,7 @@ import { FindBar } from './components/changes/FindBar'
 import { SidePanel } from './components/changes/SidePanel'
 import { ChecksTab, CommitsTab, ConversationTab } from './components/Tabs'
 import { copyText } from './components/common'
+import { UpdateNotice } from './components/UpdateNotice'
 import { extLabel, isViewed } from './diff/util'
 import { nextZoom, useMediaQuery, useTreeBeside } from './layout'
 import { MEDIA } from './media'
@@ -61,6 +62,7 @@ export function App() {
         )}
         <ProgressBar />
         <SubmittedDialog />
+        <UpdateNotice />
       </div>
     </ThemeProvider>
   )

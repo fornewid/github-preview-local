@@ -1,9 +1,13 @@
 //! `gh-prv-local update [VERSION]`: replaces this binary with a release's (the latest, or the one
 //! asked for), checked against the release's SHA-256 file and started once (`--version`) before it
-//! goes in place, then updates the Claude Code plugin if it is installed. It runs only when asked:
-//! gh-prv-local never checks for updates by itself. Releases come from github.com through `gh`
-//! when it is signed in there (which also reaches a private repository), else (or when `gh`
-//! fails, say with a stale token) `curl`.
+//! goes in place, then updates the Claude Code plugin if it is installed. Releases come from
+//! github.com through `gh` when it is signed in there (which also reaches a private repository),
+//! else (or when `gh` fails, say with a stale token) `curl`.
+//!
+//! A review also looks once, in the background, for a newer release (`newer_release`: one `curl`
+//! request for the latest release's address, nothing about the repository reviewed;
+//! `GH_PRV_LOCAL_UPDATE_CHECK=0` turns it off) so that the page can offer it, and installs it when
+//! the reviewer asks (`install_for_page`: this program's own `update`, run apart from the review).
 
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -42,6 +46,48 @@ pub fn run(version: Option<&str>) -> Result<(), String> {
     }
     update_plugin();
     Ok(())
+}
+
+/// The latest release when it is newer than this program, for the page's notice. Quiet and short:
+/// no `gh` (a look nobody asked for does not use the user's sign-in), nothing on the terminal, and
+/// any failure (offline, no `curl`) is no notice.
+pub fn newer_release() -> Option<String> {
+    if std::env::var("GH_PRV_LOCAL_UPDATE_CHECK").is_ok_and(|v| matches!(v.trim(), "0" | "false" | "off" | "no")) {
+        return None;
+    }
+    asset(std::env::consts::OS, std::env::consts::ARCH).ok()?;
+    let mut curl = Command::new("curl");
+    curl.args(["-fsSIL", "--max-time", "8"]).args(LATEST_ARGS).arg(latest_url());
+    let out = crate::proc::run(curl, None, std::time::Duration::from_secs(10)).ok()?;
+    if out.code != Some(0) {
+        return None;
+    }
+    let found = tag(out.stdout.trim().rsplit('/').next()?).ok()?;
+    newer(&found, &format!("v{}", env!("CARGO_PKG_VERSION"))).then_some(found)
+}
+
+/// Installs `tag` for the page: `gh-prv-local update <version>` as its own process, so what it
+/// prints stays off this run's stdout (the review goes there). Its output is the answer.
+pub fn install_for_page(tag: &str) -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find this program's file: {e}"))?;
+    let mut cmd = Command::new(exe);
+    cmd.args(["update", tag.trim_start_matches('v')]);
+    let out = crate::proc::run(cmd, None, std::time::Duration::from_secs(300)).map_err(|e| format!("cannot run the update: {e}"))?;
+    let text = format!("{}{}", out.stdout, out.stderr).trim().to_string();
+    match out.code {
+        Some(0) => Ok(text),
+        _ if out.timed_out => Err(format!("the update did not finish in 5 minutes\n{text}").trim().to_string()),
+        _ if text.is_empty() => Err("the update failed".into()),
+        _ => Err(text),
+    }
+}
+
+/// curl: https only, the address after redirects (the latest release's page redirects to its tag).
+const LATEST_ARGS: [&str; 8] =
+    ["--proto", "=https", "--proto-redir", "=https", "-o", if cfg!(windows) { "NUL" } else { "/dev/null" }, "-w", "%{url_effective}"];
+
+fn latest_url() -> String {
+    format!("https://github.com/{REPO}/releases/latest")
 }
 
 /// This machine's release binary, as .github/workflows/release.yml names them.
@@ -143,19 +189,7 @@ fn latest(gh: bool) -> Result<String, String> {
         gh,
         || tool(Command::new("gh").args(["release", "view", "--repo", &format!("github.com/{REPO}"), "--json", "tagName", "--jq", ".tagName"])),
         || {
-            // The latest release's page redirects to its tag.
-            let url = tool(Command::new("curl").args([
-                "-fsSIL",
-                "--proto",
-                "=https",
-                "--proto-redir",
-                "=https",
-                "-o",
-                if cfg!(windows) { "NUL" } else { "/dev/null" },
-                "-w",
-                "%{url_effective}",
-                &format!("https://github.com/{REPO}/releases/latest"),
-            ]))?;
+            let url = tool(Command::new("curl").arg("-fsSIL").args(LATEST_ARGS).arg(latest_url()))?;
             Ok(url.rsplit('/').next().unwrap_or_default().to_string())
         },
     )

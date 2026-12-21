@@ -15,7 +15,8 @@ const check = (name, ok, detail = '') => results.push(`${ok ? 'ok  ' : 'FAIL'} $
 
 function start(port, extra = [], env = {}) {
   // No flag: a browser tab is the default; GH_PRV_LOCAL_BROWSER=none only prints the address.
-  const p = spawn(bin, ['-C', repo, '--no-fetch', '--base', base, ...extra], { env: { ...process.env, GH_PRV_LOCAL_PORT: String(port), GH_PRV_LOCAL_BROWSER: 'none', ...env } })
+  // GH_PRV_LOCAL_UPDATE_CHECK=0: no look for a newer release (github.com) from the tests.
+  const p = spawn(bin, ['-C', repo, '--no-fetch', '--base', base, ...extra], { env: { ...process.env, GH_PRV_LOCAL_PORT: String(port), GH_PRV_LOCAL_BROWSER: 'none', GH_PRV_LOCAL_UPDATE_CHECK: '0', ...env } })
   let out = ''
   let err = ''
   p.stdout.on('data', (d) => (out += d))
@@ -255,6 +256,47 @@ async function submitWithCloseTab(port, { extraEntry }) {
   const code = await Promise.race([run.exit, new Promise((r) => setTimeout(() => r('timeout'), 45000))])
   if (code === 'timeout') run.p.kill()
   check('nothing to review: a closed tab ends the run after the set time', code === 0 && /closed/.test(run.out()), `${code} ${run.out().slice(-200)}`)
+}
+// 7. A newer release: the notice, an update that fails and then works, and closing it for that
+// release. The CLI's answers are stood in for here (the real ones ask github.com and install).
+{
+  const run = start(19617, [], { GH_PRV_LOCAL_CLOSE_AFTER: '5' })
+  const url = await run.url
+  const token = await tokenOf(url)
+  const call = (name, args) => fetch(url.split('/?')[0] + '/api/' + name, { method: 'POST', headers: { 'X-Prv-Token': token, 'Content-Type': 'application/json' }, body: JSON.stringify(args) }).then((r) => r.json())
+  check('update check turned off: the CLI offers nothing', (await call('check_update', {})).ok === null)
+  const refused = await call('install_update', { version: 'v9.9.9' })
+  check('the CLI installs only the release it offered', /not the release this review offered/.test(refused.error ?? ''), JSON.stringify(refused))
+  const { browser, ctx, page: tab } = await openChrome({ width: 1200, height: 800 })
+  await tab.goto(url)
+  await tab.waitForSelector('.DiffEntry', { timeout: 20000 })
+  await tab.waitForTimeout(500)
+  check('no newer release: no notice', (await tab.locator('.UpdateNotice').count()) === 0)
+  let installs = 0
+  const json = (body, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) })
+  await ctx.route('**/api/check_update', (r) => r.fulfill(json({ ok: { current: 'v0.0.1', latest: 'v9.9.9' } })))
+  await ctx.route('**/api/install_update', (r) => r.fulfill(++installs === 1 ? json({ error: 'cannot download v9.9.9' }, 500) : json({ ok: 'Updated' })))
+  await tab.reload()
+  const notice = tab.locator('.UpdateNotice')
+  const offered = await notice.innerText({ timeout: 20000 })
+  check('a newer release: the notice names both versions', /gh-prv-local v9\.9\.9 is available/.test(offered) && /You have v0\.0\.1/.test(offered) && /What.s new/.test(offered), offered)
+  const box = await notice.boundingBox()
+  check('the notice is in the bottom right corner', !!box && box.x + box.width > 1200 - 40 && box.y + box.height > 800 - 40, JSON.stringify(box))
+  await notice.getByRole('button', { name: 'Update' }).click()
+  await notice.getByRole('button', { name: 'Try again' }).waitFor({ timeout: 5000 })
+  check('a failed update shows its reason and can be tried again', /cannot download v9\.9\.9/.test(await notice.innerText()))
+  await notice.getByRole('button', { name: 'Try again' }).click()
+  await tab.waitForFunction(() => /Updated to gh-prv-local v9\.9\.9/.test(document.querySelector('.UpdateNotice')?.textContent ?? ''), null, { timeout: 5000 }).catch(() => {})
+  const done = await notice.innerText()
+  check('an update that worked says so; the review is still there', /Updated to gh-prv-local v9\.9\.9/.test(done) && /next run/.test(done) && (await tab.locator('.DiffEntry').count()) > 0 && installs === 2, done)
+  await tab.reload()
+  await notice.getByRole('button', { name: 'Close' }).click({ timeout: 20000 })
+  await tab.reload()
+  await tab.waitForSelector('.DiffEntry', { timeout: 20000 })
+  await tab.waitForTimeout(500)
+  check('a closed notice stays closed for that release', (await notice.count()) === 0)
+  await browser.close()
+  run.p.kill()
 }
 console.log(results.join('\n'))
 process.exit(results.some((r) => r.startsWith('FAIL')) ? 1 : 0)

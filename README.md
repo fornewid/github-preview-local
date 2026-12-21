@@ -39,8 +39,10 @@ gh-prv-local also pushes the branch and opens the pull request).
   remote, no submodule hosts, no GitHub CLI telemetry or update checks, and images in pull request
   descriptions or commit messages are not loaded (they show as links, unlike github.com, which
   serves them through its image proxy). Local checks run your own commands, which may use the
-  network like they would in a terminal. `gh-prv-local update`, only when you run it, downloads a
-  release from this repository on github.com.
+  network like they would in a terminal. Two things ask github.com about this tool itself, never
+  about your repository: `gh-prv-local update`, when you run it, downloads a release of this
+  repository; and each review looks once, in the background, for a newer release (one request for
+  the latest release's address; `GH_PRV_LOCAL_UPDATE_CHECK=0` turns it off).
 - **Made for AI-assisted coding**: `gh-prv-local` blocks until you submit a review and prints it to stdout
   (Markdown or JSON) with file, line, code snippet and comment — Claude Code acts on it directly.
 
@@ -82,8 +84,12 @@ that release). On Windows, download `gh-prv-local-windows-x64.exe` from the rele
 To update, run `gh-prv-local update` (or `gh-prv-local update 0.2.0` for that release). It
 replaces the binary where it is, once the download matches the release's SHA-256 and starts, and
 updates the Claude Code plugin too when it is installed (restart Claude Code to use it). It uses
-the GitHub CLI when it is signed in to github.com, else `curl`. gh-prv-local never checks for
-updates by itself.
+the GitHub CLI when it is signed in to github.com, else `curl`.
+
+When a review opens and a newer release exists, a notice in the page's bottom right corner offers
+it: *Update* does the same as `gh-prv-local update` while the review stays open (the next run
+uses the new version), *What's new* opens the release, and closing the notice hides it for that
+release. `GH_PRV_LOCAL_UPDATE_CHECK=0` turns the look for a newer release off.
 
 Requirements: `git`. To open pull requests: the [GitHub CLI](https://cli.github.com)
 (`gh auth login`, works with GitHub Enterprise Server hosts too). Linux needs the WebKitGTK runtime

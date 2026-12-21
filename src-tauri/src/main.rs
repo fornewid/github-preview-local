@@ -98,7 +98,8 @@ enum Cmd {
     /// List the checks that would run
     ListChecks,
     /// Replace this binary with the latest release (or VERSION), checked against its SHA-256, and
-    /// update the Claude Code plugin if it is installed. Nothing checks for updates otherwise.
+    /// update the Claude Code plugin if it is installed. (A review looks for a newer release and
+    /// offers it in the page; GH_PRV_LOCAL_UPDATE_CHECK=0 turns that off.)
     Update {
         /// A release to install instead of the latest, such as 0.2.1
         version: Option<String>,
@@ -144,6 +145,10 @@ struct AppState {
     /// The comparison made before the page opened (to say when there is nothing to review), handed
     /// to the page's first load instead of making it again.
     first: Mutex<Option<(Instant, Snapshot)>>,
+    /// The look for a newer release: `None` until it is over, then what it found.
+    newer_release: Mutex<Option<Option<String>>>,
+    /// One install at a time.
+    update_lock: Mutex<()>,
 }
 
 #[derive(Clone, Default, serde::Serialize)]
@@ -182,7 +187,47 @@ impl AppState {
             snapshot_ticket: std::sync::atomic::AtomicU64::new(0),
             submitted: AtomicBool::new(false),
             first: Mutex::new(None),
+            newer_release: Mutex::new(None),
+            update_lock: Mutex::new(()),
         }
+    }
+
+    /// Looks for a newer release while the page opens (see `update::newer_release`).
+    fn look_for_update(self: &Arc<Self>) {
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let found = update::newer_release();
+            if let Ok(mut n) = me.newer_release.lock() {
+                *n = Some(found);
+            }
+        });
+    }
+
+    /// For the page's notice: the newer release, once the look is over (waited for a little; a
+    /// look that never started, or takes longer, is no notice).
+    fn check_update(&self) -> Option<UpdateInfo> {
+        for _ in 0..120 {
+            match self.newer_release.lock().ok().and_then(|n| n.clone()) {
+                Some(found) => return found.map(|latest| UpdateInfo { current: format!("v{}", env!("CARGO_PKG_VERSION")), latest }),
+                None => std::thread::sleep(Duration::from_millis(100)),
+            }
+        }
+        None
+    }
+
+    /// Installs the release the notice offered (only that one), keeping this review running.
+    fn install_update(&self, version: &str) -> Result<String, String> {
+        let _one = self.update_lock.lock();
+        let offered = self.newer_release.lock().ok().and_then(|n| n.clone()).flatten();
+        if offered.as_deref() != Some(version) {
+            return Err(format!("{version} is not the release this review offered (it may be installed already)"));
+        }
+        let said = update::install_for_page(version)?;
+        // Installed: a page opened later in this run has nothing to offer.
+        if let Ok(mut n) = self.newer_release.lock() {
+            *n = Some(None);
+        }
+        Ok(said)
     }
 
     /// While the page opens (on its own thread, so the page does not wait for it): when head has
@@ -596,6 +641,16 @@ fn cancel_check(app: App<'_>, name: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn check_update(app: App<'_>) -> Result<Option<UpdateInfo>, String> {
+    blocking(&app, |st| st.check_update()).await
+}
+
+#[tauri::command]
+async fn install_update(app: App<'_>, version: String) -> Result<String, String> {
+    blocking(&app, move |st| st.install_update(&version)).await?
+}
+
+#[tauri::command]
 async fn find_pr(app: App<'_>) -> Result<Option<ExistingPr>, String> {
     blocking(&app, |st| st.find_pr()).await?
 }
@@ -836,6 +891,7 @@ fn main() {
             let browser = cli.browser.or_else(|| std::env::var("GH_PRV_LOCAL_BROWSER").ok()).unwrap_or_default();
             let state = Arc::new(AppState::new(git, opts, cli.format, false));
             state.announce();
+            state.look_for_update();
             serve::run(state, browser.trim())
         }
     }
@@ -870,6 +926,7 @@ fn run_window(git: Git, opts: Options, format: Format) {
     let state = Arc::new(AppState::new(git, opts, format, selftest));
     if !selftest {
         state.announce();
+        state.look_for_update();
     }
     let app = tauri::Builder::default()
         .manage(state)
@@ -887,6 +944,8 @@ fn run_window(git: Git, opts: Options, format: Format) {
             publish,
             submit_review,
             open_in_editor,
+            check_update,
+            install_update,
             set_zoom,
             selftest_log,
             selftest_done
