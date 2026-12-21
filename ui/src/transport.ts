@@ -132,47 +132,29 @@ function createNative(): Transport {
 
 /**
  * A browser tab served by gh-prv-local: the window's commands over HTTP. Each request carries this
- * run's token, which the page gets once for the one-time code in the address the CLI opened (then
- * keeps for reloads; the code leaves the address bar).
+ * run's token, which the page gets for the code in its address. The code is good for the whole run
+ * and stays in the address bar, so the address works again after a reload, in another tab or in
+ * another browser.
  */
 async function createHttp(): Promise<Transport> {
-  const params = new URLSearchParams(location.search)
-  if (params.has('code')) {
-    // Kept until it is traded, so a lost answer can be asked again (and a reload still has it).
-    sessionStorage.setItem('prv:code', params.get('code')!)
-    params.delete('code')
-    const rest = params.toString()
-    history.replaceState(null, '', `${location.pathname}${rest ? `?${rest}` : ''}${location.hash}`)
-  }
-  const code = sessionStorage.getItem('prv:code')
-  if (code) {
-    let failure = ''
-    let r: Response | null = null
-    try {
-      r = await fetch('/api/session', { method: 'POST', headers: { 'X-Prv-Code': code } })
-    } catch {
-      // The request may never have arrived: the code stays for a reload to try again.
-      failure = 'gh-prv-local does not answer. Is it still running? Reload this page, or run gh-prv-local again.'
-    }
-    if (r) {
-      // Answered: the code is spent either way (a lost answer cannot be asked for again).
-      sessionStorage.removeItem('prv:code')
-      const body = (await r.json().catch(() => null)) as { ok?: string; error?: string } | null
-      if (body?.ok) sessionStorage.setItem('prv:token', body.ok)
-      else failure = body?.error ?? `gh-prv-local refused this page (${r.status}). Run gh-prv-local again and open the address it prints.`
-    }
-    // A reload of the first address still has its token; anything else cannot go on.
-    if (!sessionStorage.getItem('prv:token')) throw new Error(failure)
-  }
-  const token = sessionStorage.getItem('prv:token')
-  // No token for this tab: mostly a new tab or window given the address bar's address (the code is
-  // gone from it). The token stays with the tab that traded the code, so say that.
-  if (!token) {
+  const code = new URLSearchParams(location.search).get('code')
+  if (!code) {
     throw new Error(
-      'This tab has no access to the review: the address works only in the tab gh-prv-local opened, ' +
-        'not in a new tab or window. Go back to that tab, or run gh-prv-local again for a new address.',
+      'This address is not complete: it needs the code gh-prv-local printed with it (…/?code=…). ' +
+        'Open the full address from the terminal, or run gh-prv-local again.',
     )
   }
+  let r: Response
+  try {
+    r = await fetch('/api/session', { method: 'POST', headers: { 'X-Prv-Code': code } })
+  } catch {
+    throw new Error('gh-prv-local does not answer. Is it still running? Reload this page, or run gh-prv-local again.')
+  }
+  const session = (await r.json().catch(() => null)) as { ok?: string; error?: string } | null
+  if (!session?.ok) {
+    throw new Error(session?.error ?? `gh-prv-local refused this page (${r.status}). Run gh-prv-local again and open the address it prints.`)
+  }
+  const token = session.ok
   const call = async <T,>(cmd: string, args: Record<string, unknown> = {}): Promise<T> => {
     const r = await fetch(`/api/${cmd}`, {
       method: 'POST',

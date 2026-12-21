@@ -37,7 +37,8 @@ with `--base <branch>` added. Review rounds repeat until the user confirms or st
   worktrees with commits to review. If it is clear which branch the user meant (the one you were
   working on), run the review again with `-C <that worktree>` (or with `--uncommitted` when it
   says the work is uncommitted changes in this folder); otherwise tell the user and ask.
-- **Closed without a review**: the user stopped; acknowledge and continue; do not change anything.
+- **Closed without a review**: the user closed the page and did not open it again (the run waits
+  10 minutes for that); acknowledge and continue; do not change anything.
 - **Not opened**: no page opened the review within 10 minutes; the rounds end. Tell the user; offer
   to run it again.
 - **`gh-prv-local: command not found`**: the CLI is not installed. Point the user to the install

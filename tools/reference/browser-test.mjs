@@ -1,6 +1,7 @@
 // The browser tab mode, end to end, with headless Chrome: the server's guards (token, Host, Origin,
-// cross-site requests, CSP), concurrent saves, links, a review submitted from the tab (printed on
-// stdout, the run ends), a closed tab (the run ends as "closed") and a tab that closes itself after
+// cross-site requests, CSP), the address opened again (a reload, another tab), concurrent saves,
+// links, a review submitted from the tab (printed on stdout, the run ends), a closed tab (opened
+// again with its comments, then the run ends as "closed") and a tab that closes itself after
 // the review ("Don't show this again"). No browser of yours opens
 // (GH_PRV_LOCAL_BROWSER=none). Use a scratch repository: the review comments stay out of it, but
 // the state of its branch is written.
@@ -12,9 +13,9 @@ const [, , bin, repo, base = 'main'] = process.argv
 const results = []
 const check = (name, ok, detail = '') => results.push(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ': ' + detail}`)
 
-function start(port, extra = []) {
+function start(port, extra = [], env = {}) {
   // No flag: a browser tab is the default; GH_PRV_LOCAL_BROWSER=none only prints the address.
-  const p = spawn(bin, ['-C', repo, '--no-fetch', '--base', base, ...extra], { env: { ...process.env, GH_PRV_LOCAL_PORT: String(port), GH_PRV_LOCAL_BROWSER: 'none' } })
+  const p = spawn(bin, ['-C', repo, '--no-fetch', '--base', base, ...extra], { env: { ...process.env, GH_PRV_LOCAL_PORT: String(port), GH_PRV_LOCAL_BROWSER: 'none', ...env } })
   let out = ''
   let err = ''
   p.stdout.on('data', (d) => (out += d))
@@ -23,6 +24,8 @@ function start(port, extra = []) {
   const exit = new Promise((res) => p.on('exit', (code) => res(code)))
   return { p, url, exit, out: () => out, err: () => err }
 }
+// This run's token, for calls made from here (a page gets it the same way).
+const tokenOf = async (url) => (await (await fetch(url.split('/?')[0] + '/api/session', { method: 'POST', headers: { 'X-Prv-Code': url.split('code=')[1] } })).json()).ok
 
 // 1. Submit a review from the tab.
 {
@@ -30,16 +33,16 @@ function start(port, extra = []) {
   const url = await run.url
   const origin = url.split('/?')[0]
   const launch = url.split('code=')[1]
-  // The page trades the one-time code in the address for this run's token.
+  // The page trades the code in the address for this run's token.
   const { browser, ctx, page: tab } = await openChrome({ width: 1440, height: 900 })
   const external = []
   ctx.on('request', (r) => r.url().startsWith(origin) || /^(data|blob):/.test(r.url()) || external.push(r.url()))
   await tab.goto(url)
   await tab.waitForSelector('.DiffEntry', { timeout: 20000 })
-  check('page loads over HTTP and drops the code from the address', !tab.url().includes('code='), tab.url())
-  const token = await tab.evaluate(() => sessionStorage.getItem('prv:token'))
+  check('page loads over HTTP and keeps its address (it can be opened again)', tab.url() === url, tab.url())
+  const token = await tokenOf(url)
   const trade = (c) => fetch(origin + '/api/session', { method: 'POST', headers: { 'X-Prv-Code': c } }).then((r) => r.status)
-  check('the code works once: a second use is refused', (await trade(launch)) === 401)
+  check('the code works again in this run', (await trade(launch)) === 200)
   check('a wrong code is refused', (await trade('0'.repeat(32))) === 401)
   check('the code is not the token', !!token && token !== launch)
   // Security: token, Host, Origin, Sec-Fetch-Site.
@@ -75,17 +78,21 @@ function start(port, extra = []) {
   check('connected: commit picker allows ranges', !(await tab.locator('.CommitPicker-note').count()))
   await tab.reload()
   await tab.waitForSelector('.DiffEntry', { timeout: 20000 })
-  check('a reload keeps working (token kept for the tab)', (await tab.locator('.App-error').count()) === 0)
-  // The address bar's address, or the printed one, in another tab: a message that says why.
+  check('a reload keeps working', (await tab.locator('.App-error').count()) === 0)
+  // The address bar's address in another tab: the same review. Without its code, or with an
+  // earlier run's: a message that says why.
   const other = await ctx.newPage()
   await other.goto(tab.url())
+  await other.waitForSelector('.DiffEntry', { timeout: 20000 })
+  check('the address bar address opens the review in another tab', (await other.locator('.App-error').count()) === 0)
+  await other.goto(origin + '/')
   const bare = await other.locator('.App-error').innerText({ timeout: 20000 })
-  check('the address bar address in another tab says it works only in the first tab', /works only in the tab gh-prv-local opened, not in a new tab or window/.test(bare), bare)
-  await other.goto(url)
-  const again = await other.locator('.App-error').innerText({ timeout: 20000 })
-  check('the printed address in another tab says it was already opened', /already opened/.test(again), again)
+  check('the address without its code says it is not complete', /not complete/.test(bare), bare)
+  await other.goto(origin + '/?code=' + '0'.repeat(32))
+  const wrong = await other.locator('.App-error').innerText({ timeout: 20000 })
+  check("another run's address says it is not this review's", /not the address of the review that is running/.test(wrong), wrong)
   await other.close()
-  const still = await tab.evaluate(async () => (await fetch('/api/list_checks', { method: 'POST', headers: { 'X-Prv-Token': sessionStorage.getItem('prv:token') }, body: '{}' })).status)
+  const still = await tab.evaluate(async (token) => (await fetch('/api/list_checks', { method: 'POST', headers: { 'X-Prv-Token': token }, body: '{}' })).status, token)
   check('the first tab keeps working', still === 200 && (await tab.locator('.App-error').count()) === 0, String(still))
   // Links: another site opens in a new tab, a relative link does nothing; the review stays.
   await tab.evaluate(() => {
@@ -134,17 +141,37 @@ function start(port, extra = []) {
   await browser.close()
 }
 
-// 2. Close the tab: the CLI ends with "closed".
+// 2. Close the tab: the run goes on and says where to open the page again; opened again, the
+// comments are there; with no page for GH_PRV_LOCAL_CLOSE_AFTER seconds the CLI ends with "closed".
 {
-  const run = start(19612)
+  const run = start(19612, [], { GH_PRV_LOCAL_CLOSE_AFTER: '30' })
   const url = await run.url
-  const { browser, page: tab } = await openChrome({ width: 1200, height: 800 })
-  await tab.goto(url)
-  await tab.waitForSelector('.DiffEntry', { timeout: 20000 })
+  const open = async () => {
+    const { browser, page: tab } = await openChrome({ width: 1200, height: 800 })
+    await tab.goto(url)
+    await tab.waitForSelector('.DiffEntry', { timeout: 20000 })
+    return { browser, tab }
+  }
+  const first = await open()
+  const had = await first.tab.evaluate(() => window.__prv.getState().drafts.length)
+  await first.tab.evaluate(() => {
+    const st = window.__prv.getState()
+    st.addComment({ path: st.snapshot.files[0].path, side: 'RIGHT', line: 0, body: 'Kept over a closed tab' })
+  })
+  await first.tab.waitForTimeout(800)
+  await first.browser.close()
+  for (let i = 0; i < 250 && !/the page was closed/.test(run.err()); i++) await new Promise((r) => setTimeout(r, 100))
+  check('a closed tab: the run goes on and says where to open the page again', run.p.exitCode === null && run.err().includes(`the page was closed. Open ${url} again`), run.err())
+  const second = await open()
+  const drafts = await second.tab.evaluate(() => window.__prv.getState().drafts.map((d) => d.body))
+  check('opened again: the review is there with its comments', drafts.length === had + 1 && drafts.includes('Kept over a closed tab'), JSON.stringify(drafts))
+  await second.tab.evaluate(() => { const st = window.__prv.getState(); st.deleteComment(st.drafts.at(-1).id) })
+  await second.tab.waitForTimeout(800)
   const t0 = Date.now()
-  await browser.close()
-  const code = await Promise.race([run.exit, new Promise((r) => setTimeout(() => r('timeout'), 45000))])
-  check(`closing the tab ends the run (${Math.round((Date.now() - t0) / 1000)}s)`, code === 0 && /closed/.test(run.out()), `${code} ${run.out()}`)
+  await second.browser.close()
+  const code = await Promise.race([run.exit, new Promise((r) => setTimeout(() => r('timeout'), 60000))])
+  const took = Math.round((Date.now() - t0) / 1000)
+  check(`no page for the set time ends the run as closed (${took}s)`, code === 0 && /closed/.test(run.out()) && took >= 25, `${code} ${run.out()}`)
   if (code === 'timeout') run.p.kill()
 }
 // 3–4. "Don't show this again": the tab closes itself once the review is submitted, unless the
@@ -201,7 +228,7 @@ async function submitWithCloseTab(port, { extraEntry }) {
   const { browser, page: tab } = await openChrome({ width: 1200, height: 800 })
   await tab.goto(url)
   await tab.waitForSelector('.DiffEntry', { timeout: 20000 })
-  const token = await tab.evaluate(() => sessionStorage.getItem('prv:token'))
+  const token = await tokenOf(url)
   const refused = await (await fetch(origin + '/api/publish', { method: 'POST', headers: { 'X-Prv-Token': token, 'Content-Type': 'application/json' }, body: JSON.stringify({ req: { title: 't', body: '', draft: false } }) })).json()
   check('without --publish the server does not push', /does not push/.test(refused.error ?? ''), JSON.stringify(refused))
   await tab.getByRole('button', { name: 'Submit review' }).click()
@@ -215,7 +242,7 @@ async function submitWithCloseTab(port, { extraEntry }) {
 }
 // 6. Head is the base branch: nothing to review, said before the page opens and in the page.
 {
-  const run = start(19616, ['--head', base])
+  const run = start(19616, ['--head', base], { GH_PRV_LOCAL_CLOSE_AFTER: '5' })
   const url = await run.url
   // stdout and stderr arrive separately: wait for the note.
   for (let i = 0; i < 50 && !/nothing to review/.test(run.out()); i++) await new Promise((r) => setTimeout(r, 100))
@@ -227,7 +254,7 @@ async function submitWithCloseTab(port, { extraEntry }) {
   await browser.close()
   const code = await Promise.race([run.exit, new Promise((r) => setTimeout(() => r('timeout'), 45000))])
   if (code === 'timeout') run.p.kill()
-  check('nothing to review: closing the tab ends the run', code === 0 && /closed/.test(run.out()), `${code} ${run.out().slice(-200)}`)
+  check('nothing to review: a closed tab ends the run after the set time', code === 0 && /closed/.test(run.out()), `${code} ${run.out().slice(-200)}`)
 }
 console.log(results.join('\n'))
 process.exit(results.some((r) => r.startsWith('FAIL')) ? 1 : 0)

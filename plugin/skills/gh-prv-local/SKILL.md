@@ -20,8 +20,9 @@ https://github.com/fornewid/github-preview-local#install
 Run it for the branch being worked on: when that branch is in another worktree than the current
 folder (or you have since entered a scratch one), pass `-C <that worktree>`.
 
-It runs until the user submits a review (or closes the tab or window), which can take longer than
-a foreground command timeout. Run it **in the background** and wait for it to finish. It prints the
+It runs until the user submits a review (or closes the window, or leaves the tab closed for 10
+minutes: the address opens the review again until then), which can take longer than a foreground
+command timeout. Run it **in the background** and wait for it to finish. It prints the
 page's address on stderr; if no browser opened (e.g. no display), give the user that address:
 
 ```bash
@@ -57,7 +58,8 @@ When it exits, its stdout is the review:
   other worktrees with commits to review: when it is clear which branch the user meant, run the
   review again with `-C <that worktree>` (or `--uncommitted` when it says the work is uncommitted
   changes in this folder); otherwise tell the user and ask.
-- `# Pull request preview: closed` — no feedback; the rounds end; do nothing.
+- `# Pull request preview: closed` — the user closed the page and did not come back; no feedback;
+  the rounds end; do nothing.
 - `# Pull request preview: not opened` — no page opened the review within 10 minutes (no browser
   came up, e.g. over SSH, or nobody was there); the rounds end. Tell the user and offer to run it
   again (`--browser=none` prints the address to open).

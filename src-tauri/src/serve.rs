@@ -1,10 +1,11 @@
 //! The review page in a browser tab (the default; `--window` opens the native window instead). The
 //! page is served on 127.0.0.1 for this run only and asks for the same things the window does (see
-//! `AppState`) over HTTP. Every call must carry this run's token, which the page gets once for the
-//! one-time code in the address it was opened with and sends in a header (other sites can neither
-//! read it nor send such a request without the server allowing it); calls must also name this host
-//! and port (no DNS rebinding) and come from this origin. The run ends when the review is
-//! submitted, when the tab has been gone for a while, or on Ctrl-C.
+//! `AppState`) over HTTP. Every call must carry this run's token, which the page gets for the code
+//! in its address and sends in a header (other sites can neither read it nor send such a request
+//! without the server allowing it); calls must also name this host and port (no DNS rebinding) and
+//! come from this origin. The address works for the whole run (a reload, another tab, another
+//! browser). The run ends when the review is submitted, on Ctrl-C, or when no page has been open
+//! for `GH_PRV_LOCAL_CLOSE_AFTER` seconds: a closed tab can be opened again until then.
 
 use crate::model::PublishRequest;
 use crate::{export, fail, proc, AppState};
@@ -20,9 +21,12 @@ use std::time::{Duration, Instant};
 const DEFAULT_PORT: u16 = 19514;
 const MAX_HEADERS: u64 = 64 * 1024;
 const MAX_BODY: usize = 32 * 1024 * 1024;
-/// The tab is taken as closed once no page has been connected for this long (a reload is back
-/// well within it).
-const GONE_AFTER: Duration = Duration::from_secs(15);
+/// No page connected for this long: the terminal says the page was closed and where to open it
+/// again (a reload is back well within it).
+const GONE_NOTICE: Duration = Duration::from_secs(15);
+/// No page connected for this long: the run ends as closed. `GH_PRV_LOCAL_CLOSE_AFTER` (seconds)
+/// sets another time.
+const CLOSE_AFTER: Duration = Duration::from_secs(600);
 const HEARTBEAT: Duration = Duration::from_secs(5);
 /// A response (or a line of the event stream) not taken in this long ends the connection.
 const WRITE_TIME: Duration = Duration::from_secs(20);
@@ -41,9 +45,9 @@ const HEADER_TIME: Duration = Duration::from_secs(5);
 struct Server {
     state: Arc<AppState>,
     token: String,
-    /// The one-time code in the address the browser is given (a command line other users of the
-    /// machine may see): the page trades it for `token` once, then it is spent.
-    launch: Mutex<Option<String>>,
+    /// The code in the address the browser is given: a page trades it for `token`, any time in
+    /// this run (so the address can be opened again).
+    launch: String,
     port: u16,
     /// Open event streams (one per page).
     streams: Mutex<Vec<(mpsc::SyncSender<String>, Arc<AtomicUsize>)>>,
@@ -69,10 +73,16 @@ pub fn run(state: Arc<AppState>, browser: &str) -> ! {
             .unwrap_or_else(|e| fail(format!("cannot listen on 127.0.0.1: {e}"))),
     };
     let port = listener.local_addr().map(|a| a.port()).unwrap_or_else(|e| fail(e));
+    let close_after = match std::env::var("GH_PRV_LOCAL_CLOSE_AFTER").ok().filter(|s| !s.trim().is_empty()) {
+        Some(s) => Duration::from_secs(
+            s.trim().parse::<u64>().unwrap_or_else(|_| fail(format!("GH_PRV_LOCAL_CLOSE_AFTER is not a number of seconds: {s}"))),
+        ),
+        None => CLOSE_AFTER,
+    };
     let srv = Arc::new(Server {
         state,
         token: token(),
-        launch: Mutex::new(Some(token())),
+        launch: token(),
         port,
         streams: Mutex::new(vec![]),
         pages: AtomicUsize::new(0),
@@ -83,8 +93,7 @@ pub fn run(state: Arc<AppState>, browser: &str) -> ! {
         submitted: AtomicBool::new(false),
         interrupted: AtomicBool::new(false),
     });
-    let code = srv.launch.lock().ok().and_then(|c| c.clone()).unwrap_or_default();
-    let url = format!("http://127.0.0.1:{port}/?code={code}");
+    let url = format!("http://127.0.0.1:{port}/?code={}", srv.launch);
     eprintln!("gh-prv-local: reviewing in the browser at {url}");
     {
         let srv = srv.clone();
@@ -97,18 +106,28 @@ pub fn run(state: Arc<AppState>, browser: &str) -> ! {
     }
     let started = Instant::now();
     let mut reminded = false;
+    // Said once each time the last page goes.
+    let mut said_gone = false;
     let _ = listener.set_nonblocking(true);
     loop {
         if srv.submitted.load(Ordering::SeqCst) || srv.interrupted.load(Ordering::SeqCst) {
             break;
         }
         let seen = srv.seen_page.load(Ordering::SeqCst);
-        let gone = seen
-            && srv.pages.load(Ordering::SeqCst) == 0
-            && srv.busy.load(Ordering::SeqCst) == 0
-            && srv.last_page.lock().map(|t| t.elapsed() > GONE_AFTER).unwrap_or(false);
-        if gone {
-            break;
+        let away = (seen && srv.pages.load(Ordering::SeqCst) == 0 && srv.busy.load(Ordering::SeqCst) == 0)
+            .then(|| srv.last_page.lock().map(|t| t.elapsed()).unwrap_or_default());
+        match away {
+            Some(t) if t > close_after => break,
+            Some(t) if t > GONE_NOTICE && !said_gone => {
+                said_gone = true;
+                eprintln!(
+                    "gh-prv-local: the page was closed. Open {url} again to go on with the review (your comments are kept); \
+                     without a page, the run ends as closed in {}.",
+                    minutes(close_after.saturating_sub(t))
+                );
+            }
+            None => said_gone = false,
+            _ => {}
         }
         if !seen && !reminded && started.elapsed() > Duration::from_secs(60) {
             reminded = true;
@@ -159,6 +178,13 @@ pub fn run(state: Arc<AppState>, browser: &str) -> ! {
 }
 
 /// 128 bits from the system's random source.
+/// "10 minutes", "1 minute", "45 seconds".
+fn minutes(d: Duration) -> String {
+    let s = d.as_secs();
+    let (n, unit) = if s >= 60 { ((s + 30) / 60, "minute") } else { (s, "second") };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+
 fn token() -> String {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).unwrap_or_else(|e| fail(format!("no random source: {e}")));
@@ -359,26 +385,21 @@ impl Server {
                 let page = export::page_with("<script>window.__PRV_SERVER__=true;</script>");
                 respond(&stream, "200 OK", "text/html; charset=utf-8", page.as_bytes(), &[("Content-Security-Policy", &csp())])
             }
-            // The page's first call: the one-time code for this run's token.
+            // A page's first call: the address's code for this run's token.
             ("POST", "/api/session") => {
-                let given = req.header("x-prv-code").unwrap_or_default().to_string();
-                let traded = self.launch.lock().ok().and_then(|mut code| match code.as_deref() {
-                    Some(c) if same(c, &given) => code.take(),
-                    _ => None,
-                });
-                match traded {
-                    Some(_) => {
+                match req.header("x-prv-code").is_some_and(|given| same(&self.launch, given)) {
+                    true => {
                         // A page is here (until its event stream opens, this counts as it). Its
                         // time first, so the run never sees a page with no time.
                         self.touch();
                         self.seen_page.store(true, Ordering::SeqCst);
                         respond(&stream, "200 OK", "application/json", json!({ "ok": self.token }).to_string().as_bytes(), &[])
                     }
-                    None => respond(
+                    false => respond(
                         &stream,
                         "401 Unauthorized",
                         "application/json",
-                        json!({ "error": "This review address was already opened (or is not this run's). Use the tab that is open, or run gh-prv-local again." })
+                        json!({ "error": "This is not the address of the review that is running (an earlier run's, or not all of it). Open the address gh-prv-local printed, or run it again." })
                             .to_string()
                             .as_bytes(),
                         &[],

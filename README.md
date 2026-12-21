@@ -26,9 +26,12 @@ gh-prv-local also pushes the branch and opens the pull request).
   (fetched first), rename detection, `.gitattributes` `linguist-generated`, lock files
   collapsed, binary / submodule / mode changes, CRLF, *No newline at end of file*.
 - **A browser tab, or a native window**: the page opens in a browser tab (like plannotator),
-  served on 127.0.0.1 for that run only: every call needs the run's token (traded once for the
-  one-time code in the address it opens) and must come from that page, and closing the tab ends
-  the run (so does a page never opened within 10 minutes). With `--window` it opens in a native window
+  served on 127.0.0.1 for that run only: every call needs the run's token (traded for the code in
+  the address it opens) and must come from that page. The address works for the whole run: after a
+  reload, in another tab or another browser. A closed tab does not end the run: the terminal says
+  where to open the page again, with your comments kept, and the run ends as closed after 10
+  minutes without a page (`GH_PRV_LOCAL_CLOSE_AFTER=<seconds>` sets another time; a page never
+  opened within 10 minutes ends it too). With `--window` it opens in a native window
   instead (system WebView via Tauri), which talks to the CLI over IPC: nothing listens on a port.
 - **Talks to `origin` only**: gh-prv-local fetches the base branch from `origin` (skip with `--no-fetch`),
   and with `--publish` looks up an open pull request on origin's GitHub host when you choose
@@ -99,7 +102,8 @@ Then run `/gh-prv-local` (or just ask Claude to "preview the PR"). Claude runs i
 was working on (in its worktree, even if the session has moved on). A browser tab opens; when you submit,
 Claude receives your review, addresses each comment and opens the next round itself (with the same
 options). The rounds end when you press *Confirm* (an approval: Claude pushes or opens a pull
-request only if you ask it to), close the tab without a review, or Claude needs to ask you something. Tick
+request only if you ask it to), close the tab without a review (and leave it closed for 10 minutes), or
+Claude needs to ask you something. Tick
 *Don't show this again* after a review so that finished rounds close their tabs.
 
 ## Usage
@@ -208,9 +212,9 @@ gh-prv-local (Rust CLI)                                     browser tab (HTTP, 1
 
 For a browser tab, the CLI serves the page and the window's calls over HTTP on 127.0.0.1 (port
 19514, or a free one; `GH_PRV_LOCAL_PORT` picks it, e.g. to forward it over SSH with
-`--browser=none`). The address it opens carries a one-time code: the page trades it for the run's
-token once (so the address is useless to anyone who sees it later) and keeps it in that tab (a new
-tab or window given the address bar's address has no access). It sends the token with every call,
+`--browser=none`). The address it opens carries a code that is good until the run ends: a page
+trades it for the run's token, so the address in the address bar can be opened again (a reload,
+another tab, another browser), and nothing answers it after the run. It sends the token with every call,
 and the server also checks the `Host`, `Origin` and `Sec-Fetch-Site` headers. On a Mac the default
 browser gets the address through AppleScript, so no command line carries it; a named
 browser or Linux's `xdg-open` show it on a command line for a moment, so on a machine that others
@@ -241,6 +245,7 @@ scripts/native-selftest.sh                            # offline: local remote, s
 scripts/native-selftest.sh --github you/scratch-repo  # real push and pull request (your login)
 
 cd tools/reference && npm install
+./test-repos.sh /tmp/prv-test                         # the scratch repositories the tests below use
 node ui-test.mjs path/to/export.html                  # end-to-end checks of the review UI
 node browser-test.mjs path/to/gh-prv-local scratch-repo   # the browser tab mode, its guards, submit and close
 node docgifs.mjs path/to/export.html                  # the README animations (needs ffmpeg)
