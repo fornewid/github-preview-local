@@ -397,13 +397,13 @@ impl Server {
             // address that goes on working (the page puts it in its address bar).
             ("POST", "/api/session") => {
                 let given = req.header("x-prv-code").unwrap_or_default();
-                let once = || {
-                    self.launch_once.lock().is_ok_and(|mut code| match code.as_deref() {
-                        Some(c) if same(c, given) => code.take().is_some(),
-                        _ => false,
-                    })
-                };
-                match same(&self.launch, given) || once() {
+                // Spent by the first page, whichever address it came with: a browser that never
+                // ran the page it was started with leaves no working code on its command line.
+                let once = self.launch_once.lock().ok().and_then(|mut code| {
+                    let known = same(&self.launch, given) || code.as_deref().is_some_and(|c| same(c, given));
+                    known.then(|| code.take())
+                });
+                match once.is_some() {
                     true => {
                         // A page is here (until its event stream opens, this counts as it). Its
                         // time first, so the run never sees a page with no time.

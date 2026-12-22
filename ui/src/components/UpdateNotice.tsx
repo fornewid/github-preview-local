@@ -25,7 +25,8 @@ export function UpdateNotice() {
   const loaded = useStore((st) => !!st.snapshot)
   const submitted = useStore((st) => !!st.submitted)
   const [info, setInfo] = useState<UpdateInfo | null>(null)
-  const [state, setState] = useState<'offer' | 'busy' | 'done'>('offer')
+  // 'left': the review was submitted (the CLI ended) with the install still under way.
+  const [state, setState] = useState<'offer' | 'busy' | 'done' | 'left'>('offer')
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -60,6 +61,8 @@ export function UpdateNotice() {
       await transport!.installUpdate!(info.latest)
       setState('done')
     } catch (e) {
+      // The CLI ends with the submit, and its answer with it; the install goes on by itself.
+      if (useStore.getState().submitted) return setState('left')
       setError(String(e instanceof Error ? e.message : e))
       setState('offer')
     }
@@ -68,19 +71,26 @@ export function UpdateNotice() {
     <div className="UpdateNotice" role="status" aria-live="polite">
       <div className="UpdateNotice-head">
         <strong>
-          {state === 'done' ? `Updated to gh-prv-local ${info.latest}` : `gh-prv-local ${info.latest} is available`}
+          {state === 'done'
+            ? `Updated to gh-prv-local ${info.latest}`
+            : state === 'left'
+              ? `Installing gh-prv-local ${info.latest}`
+              : `gh-prv-local ${info.latest} is available`}
         </strong>
         <IconButton variant="invisible" size="small" icon={XIcon} aria-label="Close" onClick={close} disabled={state === 'busy'} />
       </div>
       <div className="UpdateNotice-text">
         {state === 'done'
           ? 'This review keeps working; the next run uses the new version.'
+          : state === 'left'
+            ? 'The review was submitted; the install goes on in the background.'
           : state === 'busy'
             ? `Installing ${info.latest}… This review keeps working.`
             : `You have ${info.current}. Update installs it now; this review keeps working.`}
       </div>
       {error && <pre className="UpdateNotice-error">{error}</pre>}
-      {state !== 'done' && (
+      {/* After the submit the CLI is gone: nothing here can start an install. */}
+      {(state === 'busy' || (state === 'offer' && !submitted)) && (
         <div className="UpdateNotice-actions">
           <Button size="small" variant="primary" onClick={() => void update()} disabled={state === 'busy'}>
             {state === 'busy' ? (

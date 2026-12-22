@@ -197,11 +197,14 @@ async function createHttp(): Promise<Transport> {
   let done = false
   void (async () => {
     let failures = 0
+    let streams = 0
     while (!done) {
       try {
         const r = await fetch('/api/events', { headers: { 'X-Prv-Token': token } })
         if (!r.ok || !r.body) throw new Error(`${r.status}`)
         failures = 0
+        // A stream opened again: what other pages saved meanwhile did not reach this one.
+        if (streams++ > 0) void call<PersistedState | null>('load_state').then((st) => st && stateHandler?.(st), () => {})
         const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
         let buf = ''
         for (;;) {

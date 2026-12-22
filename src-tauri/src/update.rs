@@ -95,7 +95,7 @@ pub fn install_for_page(tag: &str) -> Result<String, String> {
             }
         }
     };
-    let text = std::fs::read_to_string(&log).unwrap_or_default().trim().to_string();
+    let text = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).trim().to_string();
     match status {
         Some(s) if s.success() => Ok(text),
         None => Err(format!("the update did not finish in {} minutes\n{text}", INSTALL_TIME.as_secs() / 60).trim().to_string()),
