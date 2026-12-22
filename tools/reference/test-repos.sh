@@ -26,6 +26,8 @@ if [ ! -f "$dir/ReadMoreTextView/.git/.ready" ]; then
   rm -rf "$dir/ReadMoreTextView"
   git clone -q https://github.com/webtoon/ReadMoreTextView "$dir/ReadMoreTextView"
   # The branch as the tests were written against it (it may move on, or go).
-  git -C "$dir/ReadMoreTextView" checkout -q -B fix/126-intrinsic-measurements 872122bd818250e02c3f2c1d1e23e8e1340765e3
+  commit=872122bd818250e02c3f2c1d1e23e8e1340765e3
+  git -C "$dir/ReadMoreTextView" cat-file -e "$commit^{commit}" 2>/dev/null || git -C "$dir/ReadMoreTextView" fetch -q origin "$commit"
+  git -C "$dir/ReadMoreTextView" checkout -q -B fix/126-intrinsic-measurements "$commit"
   touch "$dir/ReadMoreTextView/.git/.ready"
 fi

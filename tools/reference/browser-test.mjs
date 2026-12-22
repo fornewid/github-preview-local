@@ -266,7 +266,7 @@ async function submitWithCloseTab(port, { extraEntry }) {
 if (process.platform !== 'win32') {
   const shim = mkdtempSync(join(tmpdir(), 'prv-browser-'))
   for (const name of ['open', 'google-chrome']) {
-    writeFileSync(join(shim, name), `#!/bin/sh\nfor a in "$@"; do echo "$a"; done > "${shim}/args"\n`)
+    writeFileSync(join(shim, name), `#!/bin/sh\nfor a in "$@"; do echo "$a"; done > "${shim}/args.part" && mv "${shim}/args.part" "${shim}/args"\n`)
     chmodSync(join(shim, name), 0o755)
   }
   const run = start(19618, [], { GH_PRV_LOCAL_BROWSER: 'chrome', PATH: `${shim}:${process.env.PATH}`, GH_PRV_LOCAL_CLOSE_AFTER: '5' })
