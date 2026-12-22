@@ -169,7 +169,7 @@ const tokenOf = async (url) => (await (await fetch(url.split('/?')[0] + '/api/se
   const second = await open()
   const drafts = await second.tab.evaluate(() => window.__prv.getState().drafts.map((d) => d.body))
   check('opened again: the review is there with its comments', drafts.length === had + 1 && drafts.includes('Kept over a closed tab'), JSON.stringify(drafts))
-  await second.tab.evaluate(() => { const st = window.__prv.getState(); st.deleteComment(st.drafts.at(-1).id) })
+  await second.tab.evaluate(() => { const st = window.__prv.getState(); for (const d of st.drafts.filter((d) => d.body === 'Kept over a closed tab')) st.deleteComment(d.id) })
   await second.tab.waitForTimeout(800)
   const t0 = Date.now()
   await second.browser.close()

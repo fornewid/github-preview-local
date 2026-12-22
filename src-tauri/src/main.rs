@@ -145,7 +145,8 @@ struct AppState {
     /// The comparison made before the page opened (to say when there is nothing to review), handed
     /// to the page's first load instead of making it again.
     first: Mutex<Option<(Instant, Snapshot)>>,
-    /// The look for a newer release: `None` until it is over, then what it found.
+    /// The look for a newer release: `None` while it runs, else what it found (nothing when no
+    /// look was started).
     newer_release: Mutex<Option<Option<String>>>,
     /// One install at a time.
     update_lock: Mutex<()>,
@@ -187,13 +188,16 @@ impl AppState {
             snapshot_ticket: std::sync::atomic::AtomicU64::new(0),
             submitted: AtomicBool::new(false),
             first: Mutex::new(None),
-            newer_release: Mutex::new(None),
+            newer_release: Mutex::new(Some(None)),
             update_lock: Mutex::new(()),
         }
     }
 
     /// Looks for a newer release while the page opens (see `update::newer_release`).
     fn look_for_update(self: &Arc<Self>) {
+        if let Ok(mut n) = self.newer_release.lock() {
+            *n = None;
+        }
         let me = self.clone();
         std::thread::spawn(move || {
             let found = update::newer_release();

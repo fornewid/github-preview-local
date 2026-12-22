@@ -40,9 +40,11 @@ export function UpdateNotice() {
     }
   }, [loaded, transport])
 
-  if (!info || submitted) return null
+  // After the submit an offer nobody took goes; an install under way, or one that failed, stays.
+  if (!info || (submitted && state === 'offer' && !error)) return null
   const close = () => {
-    if (state === 'offer') {
+    // Only an offer turned down is remembered: not one whose install failed.
+    if (state === 'offer' && !error) {
       try {
         localStorage.setItem(DISMISSED_KEY, info.latest)
       } catch {
