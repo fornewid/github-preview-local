@@ -218,13 +218,15 @@ gh-prv-local (Rust CLI)                                     browser tab (HTTP, 1
 
 For a browser tab, the CLI serves the page and the window's calls over HTTP on 127.0.0.1 (port
 19514, or a free one; `GH_PRV_LOCAL_PORT` picks it, e.g. to forward it over SSH with
-`--browser=none`). The address it opens carries a code that is good until the run ends: a page
-trades it for the run's token, so the address in the address bar can be opened again (a reload,
-another tab, another browser), and nothing answers it after the run. It sends the token with every call,
-and the server also checks the `Host`, `Origin` and `Sec-Fetch-Site` headers. On a Mac the default
-browser gets the address through AppleScript, so no command line carries it; a named
-browser or Linux's `xdg-open` show it on a command line for a moment, so on a machine that others
-log in to, prefer `--browser=none` and open the address yourself.
+`--browser=none`). The address printed on the terminal carries a code that is good until the run
+ends: a page trades it for the run's token, so that address (the page's address bar shows it) can
+be opened again (a reload, another tab, another browser), and nothing answers it after the run.
+Pages of the same review share its comments and *Viewed* marks as they change. The page sends the
+token with every call, and the server also checks the `Host`, `Origin` and `Sec-Fetch-Site`
+headers. The browser itself is started with another address whose code works once: a named
+browser or Linux's `xdg-open` show it on a command line, which other users of the machine may
+read, so it is spent as soon as the page opens (on a Mac the default browser gets it through
+AppleScript, on no command line).
 
 The UI is a single HTML file (highlighter worker and WASM inlined) embedded in the binary;
 `gh-prv-local export` writes the same file with the data embedded.

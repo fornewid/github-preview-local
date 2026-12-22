@@ -8,6 +8,9 @@
 //
 //   node browser-test.mjs <gh-prv-local binary> <repository> [base=main]
 import { spawn } from 'node:child_process'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { openChrome } from './common.mjs'
 const [, , bin, repo, base = 'main'] = process.argv
 const results = []
@@ -256,6 +259,47 @@ async function submitWithCloseTab(port, { extraEntry }) {
   const code = await Promise.race([run.exit, new Promise((r) => setTimeout(() => r('timeout'), 45000))])
   if (code === 'timeout') run.p.kill()
   check('nothing to review: a closed tab ends the run after the set time', code === 0 && /closed/.test(run.out()), `${code} ${run.out().slice(-200)}`)
+}
+// 6b. The address the browser is started with (it may show on a command line) works once; the
+// page then has the run's own address, and two pages of the review share its comments. A stand-in
+// for the browser command (`open` on a Mac, `google-chrome` elsewhere) records that address.
+if (process.platform !== 'win32') {
+  const shim = mkdtempSync(join(tmpdir(), 'prv-browser-'))
+  for (const name of ['open', 'google-chrome']) {
+    writeFileSync(join(shim, name), `#!/bin/sh\nfor a in "$@"; do echo "$a"; done > "${shim}/args"\n`)
+    chmodSync(join(shim, name), 0o755)
+  }
+  const run = start(19618, [], { GH_PRV_LOCAL_BROWSER: 'chrome', PATH: `${shim}:${process.env.PATH}`, GH_PRV_LOCAL_CLOSE_AFTER: '5' })
+  const url = await run.url
+  for (let i = 0; i < 50 && !existsSync(join(shim, 'args')); i++) await new Promise((r) => setTimeout(r, 100))
+  const given = (existsSync(join(shim, 'args')) ? readFileSync(join(shim, 'args'), 'utf8') : '').split('\n').find((a) => a.startsWith('http')) ?? ''
+  check('the browser is started with another address than the printed one', /\?code=[0-9a-f]{32}$/.test(given) && given !== url, given)
+  const { browser, ctx, page: tab } = await openChrome({ width: 1200, height: 800 })
+  await tab.goto(given)
+  await tab.waitForSelector('.DiffEntry', { timeout: 20000 })
+  check("the page it opens shows the run's address, which works again", tab.url() === url, tab.url())
+  const again = await fetch(url.split('/?')[0] + '/api/session', { method: 'POST', headers: { 'X-Prv-Code': given.split('code=')[1] } })
+  check('the address the browser was started with works once', again.status === 401, String(again.status))
+  // Two pages: a comment made in one is in the other, and a later save from the other keeps it.
+  const other = await ctx.newPage()
+  await other.goto(tab.url())
+  await other.waitForSelector('.DiffEntry', { timeout: 20000 })
+  const had = await tab.evaluate(() => window.__prv.getState().drafts.length)
+  await other.evaluate(() => {
+    const st = window.__prv.getState()
+    st.addComment({ path: st.snapshot.files[0].path, side: 'RIGHT', line: 0, body: 'From the second page' })
+  })
+  await tab.waitForFunction((n) => window.__prv.getState().drafts.length === n + 1, had, { timeout: 5000 }).catch(() => {})
+  check('a comment made in one page shows in the other', (await tab.evaluate(() => window.__prv.getState().drafts.map((d) => d.body))).includes('From the second page'))
+  await tab.evaluate(() => { const st = window.__prv.getState(); st.toggleViewed(st.snapshot.files[0]) })
+  await tab.waitForTimeout(800)
+  const token = await tokenOf(url)
+  const saved = (await (await fetch(url.split('/?')[0] + '/api/load_state', { method: 'POST', headers: { 'X-Prv-Token': token }, body: '{}' })).json()).ok
+  check('a later save from the first page keeps it', saved.drafts.some((d) => d.body === 'From the second page') && Object.keys(saved.viewed).length > 0, JSON.stringify(saved).slice(0, 300))
+  await other.evaluate(() => { const st = window.__prv.getState(); st.deleteComment(st.drafts.at(-1).id); st.toggleViewed(st.snapshot.files[0]) })
+  await other.waitForTimeout(800)
+  await browser.close()
+  run.p.kill()
 }
 // 7. A newer release: the notice, an update that fails and then works, and closing it for that
 // release. The CLI's answers are stood in for here (the real ones ask github.com and install).

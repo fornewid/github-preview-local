@@ -287,6 +287,17 @@ export const useStore = create<Store>((set, get) => ({
       return
     }
     if (!connected(t)) return
+    // Taken over as it is (not saved again): every page of the review then saves the same state.
+    t.onState?.((st) => {
+      if (get().submitted) return
+      set((s) => ({
+        viewed: st.viewed ?? {},
+        drafts: st.drafts ?? [],
+        prTitle: st.prTitle || s.prTitle,
+        prBody: st.prBody ?? s.prBody,
+        lastReview: st.lastReview ?? null,
+      }))
+    })
     t.onGone?.(() => {
       if (!get().submitted) set({ error: 'gh-prv-local is no longer running, so this page cannot do anything. Close it and run gh-prv-local again.' })
     })

@@ -67,20 +67,44 @@ pub fn newer_release() -> Option<String> {
 }
 
 /// Installs `tag` for the page: `gh-prv-local update <version>` as its own process, so what it
-/// prints stays off this run's stdout (the review goes there). Its output is the answer.
+/// prints stays off this run's stdout (the review goes there). It writes to a file, not a pipe:
+/// the review may be submitted, and this run end, before the install is over, and it must go on.
+/// Its output is the answer.
 pub fn install_for_page(tag: &str) -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| format!("cannot find this program's file: {e}"))?;
-    let mut cmd = Command::new(exe);
-    cmd.args(["update", tag.trim_start_matches('v')]);
-    let out = crate::proc::run(cmd, None, std::time::Duration::from_secs(300)).map_err(|e| format!("cannot run the update: {e}"))?;
-    let text = format!("{}{}", out.stdout, out.stderr).trim().to_string();
-    match out.code {
-        Some(0) => Ok(text),
-        _ if out.timed_out => Err(format!("the update did not finish in 5 minutes\n{text}").trim().to_string()),
-        _ if text.is_empty() => Err("the update failed".into()),
-        _ => Err(text),
+    let tmp = TempDir::new()?;
+    let log = tmp.0.join("update.log");
+    let out = std::fs::File::create(&log).map_err(|e| format!("cannot write the update's output: {e}"))?;
+    let err = out.try_clone().map_err(|e| e.to_string())?;
+    let mut child = Command::new(exe)
+        .args(["update", tag.trim_start_matches('v')])
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(err)
+        .spawn()
+        .map_err(|e| format!("cannot run the update: {e}"))?;
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if started.elapsed() < INSTALL_TIME => std::thread::sleep(std::time::Duration::from_millis(100)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let text = std::fs::read_to_string(&log).unwrap_or_default().trim().to_string();
+    match status {
+        Some(s) if s.success() => Ok(text),
+        None => Err(format!("the update did not finish in {} minutes\n{text}", INSTALL_TIME.as_secs() / 60).trim().to_string()),
+        Some(_) if text.is_empty() => Err("the update failed".into()),
+        Some(_) => Err(text),
     }
 }
+
+const INSTALL_TIME: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// curl: https only, the address after redirects (the latest release's page redirects to its tag).
 const LATEST_ARGS: [&str; 8] =

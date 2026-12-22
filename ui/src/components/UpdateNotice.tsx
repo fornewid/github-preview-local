@@ -91,7 +91,8 @@ export function UpdateNotice() {
               'Update'
             )}
           </Button>
-          <a href={`${RELEASES}${info.latest}`} target="_blank" rel="noopener noreferrer">
+          {/* A plain link: main.tsx opens another site's address outside the review. */}
+          <a href={`${RELEASES}${info.latest}`}>
             What’s new
           </a>
         </div>

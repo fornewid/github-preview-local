@@ -3,8 +3,9 @@
 //! `AppState`) over HTTP. Every call must carry this run's token, which the page gets for the code
 //! in its address and sends in a header (other sites can neither read it nor send such a request
 //! without the server allowing it); calls must also name this host and port (no DNS rebinding) and
-//! come from this origin. The address works for the whole run (a reload, another tab, another
-//! browser). The run ends when the review is submitted, on Ctrl-C, or when no page has been open
+//! come from this origin. The address the browser is started with works once (other users of the
+//! machine may see a command line); the page then shows the run's own address, which works for
+//! the whole run (a reload, another tab, another browser) and is printed on the terminal. The run ends when the review is submitted, on Ctrl-C, or when no page has been open
 //! for `GH_PRV_LOCAL_CLOSE_AFTER` seconds: a closed tab can be opened again until then.
 
 use crate::model::PublishRequest;
@@ -45,9 +46,12 @@ const HEADER_TIME: Duration = Duration::from_secs(5);
 struct Server {
     state: Arc<AppState>,
     token: String,
-    /// The code in the address the browser is given: a page trades it for `token`, any time in
-    /// this run (so the address can be opened again).
+    /// The code in the run's address (printed on the terminal, and in the page's address bar): a
+    /// page trades it for `token`, any time in this run, so the address can be opened again.
     launch: String,
+    /// The code in the address the browser is started with (a command line other users of the
+    /// machine may see, for as long as that browser runs): traded once, then spent.
+    launch_once: Mutex<Option<String>>,
     port: u16,
     /// Open event streams (one per page).
     streams: Mutex<Vec<(mpsc::SyncSender<String>, Arc<AtomicUsize>)>>,
@@ -78,11 +82,14 @@ pub fn run(state: Arc<AppState>, browser: &str) -> ! {
             s.trim().parse::<u64>().unwrap_or_else(|_| fail(format!("GH_PRV_LOCAL_CLOSE_AFTER is not a number of seconds: {s}"))),
         ),
         None => CLOSE_AFTER,
-    };
+    }
+    // A page between its first call and its event stream is not a closed one.
+    .max(Duration::from_secs(3));
     let srv = Arc::new(Server {
         state,
         token: token(),
         launch: token(),
+        launch_once: Mutex::new(Some(token())),
         port,
         streams: Mutex::new(vec![]),
         pages: AtomicUsize::new(0),
@@ -101,7 +108,8 @@ pub fn run(state: Arc<AppState>, browser: &str) -> ! {
     }
     // On its own thread: a browser slow to answer must not keep the server from taking requests.
     {
-        let (url, browser) = (url.clone(), browser.to_string());
+        let once = srv.launch_once.lock().ok().and_then(|c| c.clone()).unwrap_or_default();
+        let (url, browser) = (format!("http://127.0.0.1:{port}/?code={once}"), browser.to_string());
         std::thread::spawn(move || open_browser(&url, &browser));
     }
     let started = Instant::now();
@@ -385,21 +393,29 @@ impl Server {
                 let page = export::page_with("<script>window.__PRV_SERVER__=true;</script>");
                 respond(&stream, "200 OK", "text/html; charset=utf-8", page.as_bytes(), &[("Content-Security-Policy", &csp())])
             }
-            // A page's first call: the address's code for this run's token.
+            // A page's first call: its address's code for this run's token, and the code of the
+            // address that goes on working (the page puts it in its address bar).
             ("POST", "/api/session") => {
-                match req.header("x-prv-code").is_some_and(|given| same(&self.launch, given)) {
+                let given = req.header("x-prv-code").unwrap_or_default();
+                let once = || {
+                    self.launch_once.lock().is_ok_and(|mut code| match code.as_deref() {
+                        Some(c) if same(c, given) => code.take().is_some(),
+                        _ => false,
+                    })
+                };
+                match same(&self.launch, given) || once() {
                     true => {
                         // A page is here (until its event stream opens, this counts as it). Its
                         // time first, so the run never sees a page with no time.
                         self.touch();
                         self.seen_page.store(true, Ordering::SeqCst);
-                        respond(&stream, "200 OK", "application/json", json!({ "ok": self.token }).to_string().as_bytes(), &[])
+                        respond(&stream, "200 OK", "application/json", json!({ "ok": self.token, "code": self.launch }).to_string().as_bytes(), &[])
                     }
                     false => respond(
                         &stream,
                         "401 Unauthorized",
                         "application/json",
-                        json!({ "error": "This is not the address of the review that is running (an earlier run's, or not all of it). Open the address gh-prv-local printed, or run it again." })
+                        json!({ "error": "This is not the address of the review that is running (an earlier run's, one that worked only once, or not all of it). Open the address gh-prv-local printed, or run it again." })
                             .to_string()
                             .as_bytes(),
                         &[],
@@ -465,7 +481,13 @@ impl Server {
             "get_contents" => to_json::<Option<String>>(Ok(st.contents(&need("path")?, &need("side")?))),
             "get_image" => to_json::<Option<String>>(Ok(st.image(&need("path")?, &need("side")?))),
             "load_state" => Ok(st.load_state().unwrap_or(Value::Null)),
-            "save_state" => to_json(st.save_state(&args["state"])),
+            "save_state" => {
+                st.save_state(&args["state"])?;
+                // The review's other pages (the address opened twice) take it over, so that none
+                // of them saves an older state over this one.
+                self.broadcast(json!({ "state": args["state"], "page": args["page"] }).to_string());
+                Ok(Value::Null)
+            }
             "list_checks" => to_json(st.list_checks()),
             "run_check" => {
                 // The check outlives this request: its events go to every open page.

@@ -72,6 +72,8 @@ export interface Transport {
   checkUpdate?(): Promise<UpdateInfo | null>
   /** Installs that release; the answer is what the update said. */
   installUpdate?(version: string): Promise<string>
+  /** A browser tab: another page of the same review (the address opened twice) saved this state. */
+  onState?(cb: (state: PersistedState) => void): void
   /** A browser tab: the CLI stopped (Ctrl-C, or it ended) without the review being submitted here. */
   onGone?(cb: () => void): void
 }
@@ -157,11 +159,20 @@ async function createHttp(): Promise<Transport> {
   } catch {
     throw new Error('gh-prv-local does not answer. Is it still running? Reload this page, or run gh-prv-local again.')
   }
-  const session = (await r.json().catch(() => null)) as { ok?: string; error?: string } | null
+  const session = (await r.json().catch(() => null)) as { ok?: string; code?: string; error?: string } | null
   if (!session?.ok) {
     throw new Error(session?.error ?? `gh-prv-local refused this page (${r.status}). Run gh-prv-local again and open the address it prints.`)
   }
   const token = session.ok
+  // The address the browser was started with works once: the run's own address replaces it.
+  if (session.code && session.code !== code) {
+    const params = new URLSearchParams(location.search)
+    params.set('code', session.code)
+    history.replaceState(history.state, '', `${location.pathname}?${params}${location.hash}`)
+  }
+  // Names this page in what it saves, so that its own saves do not come back to it.
+  const pageId = crypto.randomUUID()
+  let stateHandler: ((s: PersistedState) => void) | undefined
   const call = async <T,>(cmd: string, args: Record<string, unknown> = {}): Promise<T> => {
     const r = await fetch(`/api/${cmd}`, {
       method: 'POST',
@@ -201,7 +212,12 @@ async function createHttp(): Promise<Transport> {
             const line = buf.slice(0, i)
             buf = buf.slice(i + 1)
             if (!line) continue
-            const msg = JSON.parse(line) as CheckEvent | { runs: Array<[string, CheckRun]> }
+            const msg = JSON.parse(line) as CheckEvent | { runs: Array<[string, CheckRun]> } | { state: PersistedState; page: string }
+            // Another page of this review saved its comments, viewed files, title or description.
+            if ('state' in msg) {
+              if (msg.page !== pageId) stateHandler?.(msg.state)
+              continue
+            }
             // The first line: each check's run so far (catching up after a reload or a lost stream).
             const events: CheckEvent[] =
               'runs' in msg ? msg.runs.map(([name, run]) => ({ name, status: run.status, exitCode: run.exitCode, output: run.output })) : [msg]
@@ -222,7 +238,10 @@ async function createHttp(): Promise<Transport> {
     getContents: (f, side) => call<string | null>('get_contents', { path: sidePath(f, side), side }),
     getImage: (f, side) => call<string | null>('get_image', { path: sidePath(f, side), side }),
     loadState: async () => (await call<PersistedState | null>('load_state')) ?? emptyState(),
-    saveState: (_s, state) => call<void>('save_state', { state }),
+    saveState: (_s, state) => call<void>('save_state', { state, page: pageId }),
+    onState: (cb) => {
+      stateHandler = cb
+    },
     listChecks: () => call<CheckDef[]>('list_checks'),
     checkRuns: () => call<Array<[string, CheckRun]>>('check_runs'),
     runCheck: (name) => call<void>('run_check', { name }),
