@@ -15,6 +15,18 @@ Open the user's review of the branch being worked on, then act on it.
 2. **Run** `gh-prv-local -C <that folder> $ARGUMENTS` **in the background** (it waits for the
    user's review in a browser tab or window) and wait for it to finish. Its stdout is the result.
    Run it as that one command (no `cd` or variables before it), the folder in single quotes.
+3. **In the Claude desktop app, show it in the Browser pane.** When this session has the built-in
+   browser's tools (`mcp__Claude_Browser__*`) and the arguments name no `--window` or `--browser`:
+   - Add `--browser=none` to the command, so no other browser opens.
+   - Read the address from the background run's output: the line `gh-prv-local: reviewing in the
+     browser at http://127.0.0.1:…` comes within a few seconds. Open that whole address in the
+     Browser pane (`preview_start` with it as `url`). It works until the run ends.
+   - Check that the pane is displayed (`tabs_context` says so). If it is hidden or not open, ask
+     the user to show it: Cmd+Shift+B on a Mac, Ctrl+Shift+B on Windows.
+   - If the pane cannot open the address, give the address to the user instead.
+   - Every round prints a new address: open it in the same tab (`navigate` with that tab's id).
+
+   Without those tools (a terminal, an IDE, a cloud session) leave the command as it is.
 
 The result's first line names the branches compared (`head` → `base`). If the repository has rules
 for a pull request's base branch and they name another one, tell the user, and run the next rounds
@@ -23,8 +35,9 @@ with `--base <branch>` added. Review rounds repeat until the user confirms or st
 - **Changes requested / Review comments**: address every comment (each lists the file, line and
   code it refers to). Make the code changes, commit them if the branch was committed before, then
   briefly summarize what you changed per comment. Then open the next round yourself, without
-  asking: run the same `gh-prv-local -C <folder> $ARGUMENTS` (plus any `--base` chosen above)
-  again **in the background**, wait for it to finish, and handle its result by these same rules. Ask the user
+  asking: run the same `gh-prv-local -C <folder> $ARGUMENTS` (plus any `--base` chosen above, and
+  step 3 in the desktop app) again **in the background**, wait for it to finish, and handle its
+  result by these same rules. Ask the user
   instead of opening the next round when a comment cannot be addressed without their decision, or
   when a round brings back a comment you already addressed.
 - **Confirmed**: the user approved the changes and the review rounds end; nothing was pushed. Tell

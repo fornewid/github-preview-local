@@ -105,7 +105,8 @@ From source (Rust and Node.js 20+): `./scripts/install.sh --source` in a clone.
 ```
 
 Then run `/gh-prv-local` (or just ask Claude to "preview the PR"). Claude runs it for the branch it
-was working on (in its worktree, even if the session has moved on). A browser tab opens; when you submit,
+was working on (in its worktree, even if the session has moved on). A browser tab opens (in the
+Claude desktop app: the app's Browser pane); when you submit,
 Claude receives your review, addresses each comment and opens the next round itself (with the same
 options). The rounds end when you press *Confirm* (an approval: Claude pushes or opens a pull
 request only if you ask it to), close the tab without a review (and leave it closed for 10 minutes), or
