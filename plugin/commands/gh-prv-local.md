@@ -12,21 +12,27 @@ Open the user's review of the branch being worked on, then act on it.
    made or committed in this session. It is not always the session's current folder (that follows
    the last worktree you entered, even a scratch one). Without such work in this session, use the
    current folder. If several branches have work and it is not clear which one the user means, ask.
-2. **Run** `gh-prv-local -C <that folder> $ARGUMENTS` **in the background** (it waits for the
-   user's review in a browser tab or window) and wait for it to finish. Its stdout is the result.
+2. **Decide where the page shows.** In the Claude desktop app only the agent can open a page in
+   the app's Browser pane. When this session has the built-in browser's tools
+   (`mcp__Claude_Browser__*`; not a cloud session's `mcp__remote-devices__…` ones, whose browser
+   is on another machine) and the arguments have no `--window` and no `--browser` other than
+   `none`, add `--browser=none` to the command (once) and do step 4. Otherwise leave the command
+   as it is and skip step 4.
+3. **Run** `gh-prv-local -C <that folder> $ARGUMENTS` **in the background** (it waits for the
+   user's review in a browser tab or window). Its stdout, when it ends, is the result.
    Run it as that one command (no `cd` or variables before it), the folder in single quotes.
-3. **In the Claude desktop app, show it in the Browser pane.** When this session has the built-in
-   browser's tools (`mcp__Claude_Browser__*`) and the arguments name no `--window` or `--browser`:
-   - Add `--browser=none` to the command, so no other browser opens.
+4. **Open the page in the Browser pane** (only as decided in step 2), before waiting for the end:
    - Read the address from the background run's output: the line `gh-prv-local: reviewing in the
-     browser at http://127.0.0.1:…` comes within a few seconds. Open that whole address in the
-     Browser pane (`preview_start` with it as `url`). It works until the run ends.
+     browser at http://127.0.0.1:…`. It usually comes within a few seconds; read again if it is
+     not there yet, and if the run has already ended, handle its output by the rules below.
+   - Open that whole address in the Browser pane (`preview_start` with it as `url`). It works
+     until the run ends. In later rounds, open the new address in the same tab (`navigate` with
+     that tab's id), or in a new one when that tab is gone.
+   - Only open the page. Do not click, type or run scripts in it: the review is the user's.
    - Check that the pane is displayed (`tabs_context` says so). If it is hidden or not open, ask
      the user to show it: Cmd+Shift+B on a Mac, Ctrl+Shift+B on Windows.
    - If the pane cannot open the address, give the address to the user instead.
-   - Every round prints a new address: open it in the same tab (`navigate` with that tab's id).
-
-   Without those tools (a terminal, an IDE, a cloud session) leave the command as it is.
+5. **Wait** for the run to finish.
 
 The result's first line names the branches compared (`head` → `base`). If the repository has rules
 for a pull request's base branch and they name another one, tell the user, and run the next rounds
@@ -36,8 +42,8 @@ with `--base <branch>` added. Review rounds repeat until the user confirms or st
   code it refers to). Make the code changes, commit them if the branch was committed before, then
   briefly summarize what you changed per comment. Then open the next round yourself, without
   asking: run the same `gh-prv-local -C <folder> $ARGUMENTS` (plus any `--base` chosen above, and
-  step 3 in the desktop app) again **in the background**, wait for it to finish, and handle its
-  result by these same rules. Ask the user
+  `--browser=none` when step 2 added it) again **in the background**, do step 4 again, wait for
+  it to finish, and handle its result by these same rules. Ask the user
   instead of opening the next round when a comment cannot be addressed without their decision, or
   when a round brings back a comment you already addressed.
 - **Confirmed**: the user approved the changes and the review rounds end; nothing was pushed. Tell

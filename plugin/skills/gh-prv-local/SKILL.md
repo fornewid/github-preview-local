@@ -36,18 +36,22 @@ gh-prv-local --publish       # Confirm pushes and opens the PR itself (only when
 gh-prv-local --format json   # machine-readable result
 ```
 
-**In the Claude desktop app**, show the review in the app's Browser pane, not in another browser.
-When the session has the built-in browser's tools (`mcp__Claude_Browser__*`) and the user asked for
-no `--window` or `--browser`:
+**In the Claude desktop app**, show the review in the app's Browser pane, not in another browser:
+only the agent can open a page there. When the session has the built-in browser's tools
+(`mcp__Claude_Browser__*`; not a cloud session's `mcp__remote-devices__…` ones, whose browser is on
+another machine) and the user asked for no `--window` and no `--browser` other than `none`:
 
-- Run it with `--browser=none`, in the background.
-- Read the address from the run's output (the line `gh-prv-local: reviewing in the browser at
-  http://127.0.0.1:…`, within a few seconds) and open the whole address in the Browser pane
-  (`preview_start` with it as `url`). It works until the run ends.
+- Run it with `--browser=none` (once), in the background.
+- Before waiting for the end, read the address from the run's output: the line `gh-prv-local:
+  reviewing in the browser at http://127.0.0.1:…`. It usually comes within a few seconds; read
+  again if it is not there yet, and if the run has already ended, handle its output as below.
+- Open the whole address in the Browser pane (`preview_start` with it as `url`). It works until
+  the run ends. In later rounds, open the new address in the same tab (`navigate` with that tab's
+  id), or in a new one when that tab is gone.
+- Only open the page. Do not click, type or run scripts in it: the review is the user's.
 - Check that the pane is displayed (`tabs_context` says so). If it is hidden or not open, ask the
   user to show it: Cmd+Shift+B on a Mac, Ctrl+Shift+B on Windows.
 - If the pane cannot open the address, give the address to the user instead.
-- Every round prints a new address: open it in the same tab (`navigate` with that tab's id).
 
 Without `--base`, the base is the remote default branch, or the remote branch HEAD was started
 from when that is another one (a release or epic branch). If the repository has rules for a pull
