@@ -1,6 +1,6 @@
 [package]
 name = "gh-prv-local"
-version = "0.2.13"
+version = "0.2.14"
 edition = "2021"
 # `File::lock` (the state file's lock).
 rust-version = "1.89"
