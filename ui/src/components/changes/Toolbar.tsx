@@ -45,7 +45,8 @@ export function ChangesToolbar() {
   const ref = useRef<HTMLElement>(null)
   // Same thresholds as the container queries in prv.css (the toolbar is the container).
   const overflow = useContentWidthClass(ref, toolbarOverflow) ?? 0
-  const [pickerOpen, setPickerOpen] = useState(false)
+  const pickerOpen = useStore((st) => st.commitsOpen)
+  const setPickerOpen = useStore((st) => st.setCommitsOpen)
   const menuCommits = overflow >= 1
   const menuRest = overflow === 2
   const toggleComments = () => setPanel(panel === 'comments' ? null : 'comments')
@@ -263,7 +264,11 @@ function SettingsList() {
   )
 }
 
-/** `i` toggles "Minimize comments", like github.com. */
+/**
+ * github.com's shortcuts of the Files changed page: `i` shows or hides comments ("Minimize
+ * comments"), `t` opens the files list (the tree's filter), `c` the commits list, and
+ * Cmd/Ctrl+Shift+Enter the review.
+ */
 export function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -282,6 +287,10 @@ export function useShortcuts() {
       if (e.metaKey || e.ctrlKey || e.altKey || inBox) return
       const { applySettings, settings } = useStore.getState()
       if (e.key === 'i') applySettings({ minimizeComments: !settings.minimizeComments })
+      else if (e.key === 'c') {
+        const st = useStore.getState()
+        if (st.tab === 'files' && st.snapshot?.commits.length && !st.submitted) st.setCommitsOpen(true)
+      }
       else if (e.key === 't') {
         if (treeBesideNow()) applySettings({ treeVisible: true })
         else useStore.getState().setTreeDialog(true)

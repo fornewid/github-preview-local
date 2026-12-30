@@ -186,6 +186,27 @@ await check('viewed collapses the file and updates progress', async () => {
   assert(await first().locator('.DiffEntry-body').count() === 1, 'expanded again')
 })
 
+await check('Alt/Option + click on a file arrow collapses or expands every file; c opens the commits list', async () => {
+  const bodies = () => page.locator('.DiffEntry-body').count()
+  const files = await page.locator('.DiffEntry').count()
+  assert(files > 1 && (await bodies()) === files, `every file starts expanded: ${await bodies()} of ${files}`)
+  await first().getByRole('button', { name: 'Collapse file' }).click({ modifiers: ['Alt'] })
+  await settle()
+  assert((await bodies()) === 0, `with Alt every file collapsed: ${await bodies()}`)
+  await first().getByRole('button', { name: 'Expand file' }).click()
+  await settle()
+  assert((await bodies()) === 1, 'without Alt only the clicked file changes')
+  await page.locator('.DiffEntry').nth(1).getByRole('button', { name: 'Expand file' }).click({ modifiers: ['Alt'] })
+  await settle()
+  assert((await bodies()) === files, `with Alt every file expanded again: ${await bodies()}`)
+  await page.locator('body').click({ position: { x: 5, y: 600 } })
+  await page.keyboard.press('c')
+  await settle()
+  assert(await page.getByRole('dialog', { name: 'Select commits to view' }).isVisible(), 'c opens the commit picker')
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await settle()
+})
+
 await check('no description or merge status: the header has no actions, the panel is Comments', async () => {
   assert((await page.getByRole('button', { name: /Merge status|overview panel/ }).count()) === 0, 'no merge status or overview buttons')
   await page.evaluate(() => window.__prv.getState().setTab('conversation'))

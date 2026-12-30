@@ -164,6 +164,8 @@ export interface Store {
   panelDialog: boolean
   /** The file tree dialog (narrow windows, where the tree is not beside the diffs). */
   treeDialog: boolean
+  /** The commit picker ("Select commits to view") is open. */
+  commitsOpen: boolean
   /** "Finish your review" overlay is open. */
   reviewOpen: boolean
   /** Review being written; kept while the overlay is closed. */
@@ -214,6 +216,9 @@ export interface Store {
   setReviewDraft(d: Partial<Store['reviewDraft']>): void
   setFilter(f: Partial<Store['filter']>): void
   toggleCollapsed(path: string, value?: boolean): void
+  /** Collapses or expands every file of the diff (Alt/Option + click on a file's arrow). */
+  collapseAll(collapsed: boolean): void
+  setCommitsOpen(open: boolean): void
   loadDiff(path: string): void
   setGaps(path: string, gaps: Record<number, GapState> | undefined, whitespace: boolean): void
   toggleViewed(f: FileDiff): void
@@ -275,6 +280,7 @@ export const useStore = create<Store>((set, get) => ({
   panel: null,
   panelDialog: false,
   treeDialog: false,
+  commitsOpen: false,
   reviewOpen: false,
   reviewDraft: EMPTY_REVIEW,
   lastReview: null,
@@ -452,6 +458,10 @@ export const useStore = create<Store>((set, get) => ({
     set((s) => ({
       fileUI: { ...s.fileUI, [path]: { ...s.fileUI[path], collapsed: value ?? !s.fileUI[path]?.collapsed } },
     })),
+
+  collapseAll: (collapsed) =>
+    set((s) => ({ fileUI: Object.fromEntries((s.snapshot?.files ?? []).map((f) => [f.path, { ...s.fileUI[f.path], collapsed }])) })),
+  setCommitsOpen: (commitsOpen) => set({ commitsOpen }),
 
   loadDiff: (path) => set((s) => ({ fileUI: { ...s.fileUI, [path]: { ...s.fileUI[path], load: true } } })),
 

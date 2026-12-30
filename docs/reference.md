@@ -67,6 +67,22 @@ page, so the reference is captured with a signed-in Chrome profile (see
 | Commit picker | `Dialog` 480 × 640: *All commits*, *Changes since your last review* (a `listbox`: the selected one has a check mark), *Select a range of commits* (checkbox list) |
 | Opening a commit or range | the current tab stays as it is until the commit's changes are loaded, under Turbo's progress bar: fixed at the top, 3px, `#0076ff`, at 10% after ~150ms and creeping on, then full and fading out (`transform 0.3s`, `opacity 0.15s` after 0.15s); then Files changed shows it |
 
+## Keyboard
+
+github.com's shortcut dialog (`?`) lists these for *Pull request - Files changed tab* (read
+signed out, December 2026):
+
+| Shortcut | github.com | gh-prv-local |
+|---|---|---|
+| `t` | Open files list | the same (the file tree's filter) |
+| `c` | Open commits list | the same (the commit picker) |
+| `i` | Show or hide comments | the same (*Minimize comments*) |
+| Cmd/Ctrl + Shift + Enter | Submit a review comment | the same (opens *Submit review*) |
+| Alt/Option + click on a file's arrow | Collapse or expand all files instead of just the current one | the same |
+| `n` / `p` | Next / previous commit | missing |
+| `a` | Show or hide annotations | not reproduced: checks leave no annotations on the diff |
+| `.` / `>` | Open in github.dev editor | not reproduced: it acts on github.com |
+
 ## Widths and zoom
 
 Measured with `tools/reference/breakpoints.mjs` (it finds each threshold to the pixel on

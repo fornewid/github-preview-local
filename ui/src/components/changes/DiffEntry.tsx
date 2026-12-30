@@ -126,7 +126,7 @@ const DiffEntry = memo(function DiffEntry({ file }: { file: FileDiff }) {
   const newText = useStore((st) => st.contents[newKey])
   const hlOld = useStore((st) => st.hl[oldKey])
   const hlNew = useStore((st) => st.hl[newKey])
-  const { toggleCollapsed, toggleViewed, ensureContents, setGaps, compose, loadDiff } = useStore.getState()
+  const { toggleCollapsed, collapseAll, toggleViewed, ensureContents, setGaps, compose, loadDiff } = useStore.getState()
   const collapsed = ui?.collapsed ?? viewed
   const forceLoad = !!ui?.load
   const setForceLoad = () => loadDiff(file.path)
@@ -245,7 +245,8 @@ const DiffEntry = memo(function DiffEntry({ file }: { file: FileDiff }) {
               variant="invisible"
               icon={collapsed ? ChevronRightIcon : ChevronDownIcon}
               aria-label={collapsed ? 'Expand file' : 'Collapse file'}
-              onClick={() => toggleCollapsed(file.path, !collapsed)}
+              // With Alt/Option, every file of the diff follows this one (github.com).
+              onClick={(e) => (e.altKey ? collapseAll(!collapsed) : toggleCollapsed(file.path, !collapsed))}
             />
           </div>
           {owners && (
