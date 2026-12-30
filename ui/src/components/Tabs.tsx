@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import {
   CheckCircleFillIcon,
   CircleIcon,
@@ -63,6 +63,29 @@ export function ConversationTab() {
     setTab('files')
     useStore.getState().setPanel('comments')
   }
+  // In the order things happened: a review sits after the last commit made before it.
+  const slotOf = (at: string) => s.commits.reduce((slot, c, k) => (Date.parse(c.committerDate || c.date) <= Date.parse(at) ? k + 1 : slot), 0)
+  const reviewsBefore = (i: number) => rounds.filter(([, list]) => slotOf(list[0].submittedAt) === i)
+  const review = ([round, list]: [number, ReviewThread[]]) => {
+    const resolved = list.filter((t) => t.resolved).length
+    const old = list.filter((t) => outdated[t.id]).length
+    return (
+      <div className="TimelineItem" key={`review-${round}`} data-review={round}>
+        <div className="TimelineItem-badge">
+          <EyeIcon size={16} />
+        </div>
+        <div className="TimelineItem-body">
+          <Avatar name={s.author} size={20} /> <strong>{s.author}</strong> {REVIEWED[list[0].event]} on {longDate(list[0].submittedAt)} ·{' '}
+          {plural(list.length, 'comment')}
+          {resolved > 0 && `, ${resolved} resolved`}
+          {old > 0 && `, ${old} outdated`} ·{' '}
+          <a href="#files" onClick={showComments}>
+            view comments
+          </a>
+        </div>
+      </div>
+    )
+  }
   const openReview = useStore((st) => st.openReview)
   const transport = useStore((st) => st.transport)
   const range = useStore((st) => st.range)
@@ -81,29 +104,13 @@ export function ConversationTab() {
             <Avatar name={s.author} size={20} /> <strong>{s.author}</strong> added {plural(s.commits.length, 'commit')}
           </div>
         </div>
-        {s.commits.map((c) => (
-          <TimelineCommit key={c.sha} c={c} />
+        {s.commits.map((c, i) => (
+          <Fragment key={c.sha}>
+            {reviewsBefore(i).map(review)}
+            <TimelineCommit c={c} />
+          </Fragment>
         ))}
-        {rounds.map(([round, list]) => {
-          const resolved = list.filter((t) => t.resolved).length
-          const old = list.filter((t) => outdated[t.id]).length
-          return (
-            <div className="TimelineItem" key={round} data-review={round}>
-              <div className="TimelineItem-badge">
-                <EyeIcon size={16} />
-              </div>
-              <div className="TimelineItem-body">
-                <Avatar name={s.author} size={20} /> <strong>{s.author}</strong> {REVIEWED[list[0].event]} on {longDate(list[0].submittedAt)} ·{' '}
-                {plural(list.length, 'comment')}
-                {resolved > 0 && `, ${resolved} resolved`}
-                {old > 0 && `, ${old} outdated`} ·{' '}
-                <a href="#files" onClick={showComments}>
-                  view comments
-                </a>
-              </div>
-            </div>
-          )
-        })}
+        {reviewsBefore(s.commits.length).map(review)}
         {drafts.length > 0 && (
           <div className="TimelineItem">
             <div className="TimelineItem-badge">

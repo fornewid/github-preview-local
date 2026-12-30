@@ -39,7 +39,7 @@ const HEADLINE: Record<ReviewResult['event'], string> = {
 const SUGGESTION = /^ {0,3}(`{3,}|~{3,}) *suggestion\b/m
 
 /** Human- and agent-readable review summary printed by `gh-prv-local` on exit. */
-export function formatReview(r: ReviewResult, s: Snapshot): string {
+export function formatReview(r: ReviewResult, s: Snapshot, live = true): string {
   const out: string[] = []
   const n = r.comments.length
   out.push(`# Pull request preview: ${HEADLINE[r.event]}`)
@@ -77,7 +77,8 @@ export function formatReview(r: ReviewResult, s: Snapshot): string {
   }
   if (n) {
     out.push('', '## Comments')
-    if (r.event !== 'CONFIRM')
+    // An export keeps its threads in the browser: `gh-prv-local reply` would not find them.
+    if (r.event !== 'CONFIRM' && live)
       out.push(
         '',
         'Each comment has an id. Once you have dealt with one, answer it in a sentence or two (what you changed, or why not) with ' +

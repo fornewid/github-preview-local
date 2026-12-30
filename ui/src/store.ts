@@ -229,8 +229,12 @@ export interface Store {
   updateComment(id: string, body: string): void
   deleteComment(id: string): void
   resolveThread(id: string, resolved: boolean): void
-  /** Places the comments of the current view in the code as it is now (see `outdated`). */
-  judge(): void
+  /**
+   * Places the comments of the current view in the code as it is now (see `outdated`). A comment
+   * that moved is saved, unless `save` is false: a state another page saved is placed for this
+   * page only (its code may be older or newer than that page's), or two pages would save in turns.
+   */
+  judge(save?: boolean): void
   setPr(title: string | null, body: string | null): void
   runCheck(name: string): Promise<CheckStatus>
   runAllChecks(): Promise<void>
@@ -255,6 +259,8 @@ function stateOf(s: Store): PersistedState {
 let reloads = 0
 /** Tab changes so far: a commit opened from a tab moves to Files changed only if none came since. */
 let tabMoves = 0
+/** A review is going out (until it failed). */
+let submitting = false
 /** Saves go one after another, so an older one never lands after a newer one. */
 let saving: Promise<unknown> = Promise.resolve()
 /** Saves immediately (comments, viewed) or debounced (typing in title/description). */
@@ -263,6 +269,8 @@ function persist(get: () => Store, delay = 0) {
   const save = () => {
     saving = saving.then(() => {
       const s = get()
+      // The review going out saves its own state: nothing older may land after it.
+      if (submitting) return undefined
       return s.transport && s.snapshot ? s.transport.saveState(s.snapshot, stateOf(s)).catch(() => {}) : undefined
     })
   }
@@ -338,7 +346,7 @@ export const useStore = create<Store>((set, get) => ({
         prBody: st.prBody ?? s.prBody,
         lastReview: st.lastReview ?? null,
       }))
-      get().judge()
+      get().judge(false)
     })
     t.onGone?.(() => {
       if (!get().submitted) set({ error: 'gh-prv-local is no longer running, so this page cannot do anything. Close it and run gh-prv-local again.' })
@@ -395,7 +403,10 @@ export const useStore = create<Store>((set, get) => ({
       // A newer load was asked for meanwhile: this one is stale.
       if (id !== reloads) return false
       // Invalidate contents only once the new snapshot is current on both sides.
-      set((s) => ({ snapshot, range, loading: false, generation: s.generation + 1, contents: {}, settled: {}, hl: {}, fileUI: {} }))
+      // The comments of this view are placed again, in the code as it is now.
+      const view = viewKey(range)
+      const known = (s: Store) => Object.fromEntries([...s.threads, ...s.drafts].filter((c) => (c.view ?? '') !== view && c.id in s.outdated).map((c) => [c.id, s.outdated[c.id]]))
+      set((s) => ({ snapshot, range, loading: false, generation: s.generation + 1, contents: {}, settled: {}, hl: {}, fileUI: {}, outdated: known(s) }))
       get().judge()
       return true
     } catch (e) {
@@ -532,7 +543,7 @@ export const useStore = create<Store>((set, get) => ({
     persist(get)
   },
 
-  judge() {
+  judge(save = true) {
     const s = get()
     const snap = s.snapshot
     if (!snap || s.loading) return
@@ -567,21 +578,23 @@ export const useStore = create<Store>((set, get) => ({
       }
       if (!texts.has(key)) texts.set(key, s.contents[key] != null ? splitLines(s.contents[key]!) : null)
       const lines = texts.get(key)!
-      const at = place(c, lines, parseHunks(f.patch))
+      const at = place(c, lines, lines ? [] : parseHunks(f.patch))
       outdated[c.id] = at === 'outdated'
       if (typeof at === 'string' || !lines) return c
       // Kept with the comment: where its code is now, and what is around it there.
       const context = contextOf(lines, at.startLine ?? at.line, at.line)
-      if (at.line === c.line && JSON.stringify(context) === JSON.stringify(c.context ?? null)) return c
+      // A pending comment is on the code of the commit shown now (the review names it).
+      const commit = isThread(c) ? c.commit : (s.range.to ?? snap.head.sha)
+      if (at.line === c.line && commit === c.commit && JSON.stringify(context) === JSON.stringify(c.context ?? null)) return c
       moved = true
-      return { ...c, line: at.line, startLine: at.startLine, context }
+      return { ...c, line: at.line, startLine: at.startLine, context, commit }
     }
     const threads = s.threads.map(one)
     const drafts = s.drafts.map(one)
     const changed = Object.keys(outdated).some((id) => outdated[id] !== s.outdated[id])
     if (moved) set({ threads, drafts, outdated })
     else if (changed) set({ outdated })
-    if (moved) persist(get)
+    if (moved && save) persist(get)
     for (const f of wanted) get().ensureContents(f)
   },
 
@@ -644,9 +657,6 @@ export const useStore = create<Store>((set, get) => ({
     const { transport, snapshot, drafts, prTitle, prBody } = get()
     if (!transport || !snapshot) return
     const at = new Date().toISOString()
-    // The comments stay on the branch as threads of this review.
-    const round = get().threads.reduce((n, t) => Math.max(n, t.round), 0) + 1
-    const threads: ReviewThread[] = [...get().threads, ...drafts.map((d) => ({ ...d, round, submittedAt: at, event }))]
     if (event === 'CONFIRM' && !canConfirm(get())) throw new Error('Confirm needs all commits selected (and, to push, gh-prv-local running).')
     let pub: ReviewResult['publish'] = null
     if (event === 'CONFIRM' && publish && snapshot.publish) {
@@ -669,8 +679,12 @@ export const useStore = create<Store>((set, get) => ({
       mergeBase: snapshot.mergeBase,
       publish: pub,
     }
-    const markdown = formatReview(result, snapshot)
+    const markdown = formatReview(result, snapshot, connected(transport))
     clearTimeout(saveTimer)
+    // The comments stay on the branch as threads of this review (as they are now: a push took a while).
+    const round = get().threads.reduce((n, t) => Math.max(n, t.round), 0) + 1
+    const threads: ReviewThread[] = [...get().threads, ...get().drafts.map((d) => ({ ...d, round, submittedAt: at, event }))]
+    submitting = true
     const lastReview = { head: snapshot.head.sha, at }
     // Persist the comments as threads (no longer pending) *before* gh-prv-local exits (it clears
     // the pending ones too), after any save still on its way; a failed save never loses the review.
@@ -680,12 +694,15 @@ export const useStore = create<Store>((set, get) => ({
       await transport.submit(result, markdown)
     } catch (e) {
       // Not submitted after all: the comments stay pending.
+      submitting = false
       set({ busy: null })
       persist(get)
       throw e
     }
     // The review popup closes (on github.com the page moves on), leaving the "submitted" dialog.
     set({ busy: null, submitted: { result, markdown }, drafts: [], threads, lastReview, reviewDraft: EMPTY_REVIEW, reviewOpen: false })
+    // An export goes on after its review (the page stays); a connected run has ended.
+    if (!connected(transport)) submitting = false
   },
 }))
 

@@ -103,6 +103,7 @@ enum Cmd {
         /// The comment's id, as the review printed it
         id: String,
         /// The reply, in Markdown (read from stdin when left out or `-`)
+        #[arg(allow_hyphen_values = true)]
         text: Option<String>,
     },
     /// Replace this binary with the latest release (or VERSION), checked against its SHA-256, and
@@ -353,6 +354,7 @@ impl AppState {
         }
         let Some(cur) = self.current() else { return Ok(()) };
         let _one = self.state_lock.lock().map_err(|e| e.to_string())?;
+        let _file = StateLock::take(&self.state_dir);
         let mut state = state.clone();
         let mut saved = read_state(&self.state_dir, &cur.snapshot.head.name);
         // A reply saved meanwhile (`gh-prv-local reply`) is not the page's to drop.
@@ -469,6 +471,7 @@ impl AppState {
         // Submitted comments must not come back as pending drafts next time.
         let _one = self.state_lock.lock();
         self.submitted.store(true, Ordering::SeqCst);
+        let _file = StateLock::take(&self.state_dir);
         if let Some(cur) = self.current() {
             if let Some(mut st) = read_state(&self.state_dir, &cur.snapshot.head.name) {
                 if let Some(obj) = st.as_object_mut() {
@@ -588,6 +591,42 @@ fn write_state_file(p: &Path, state: &serde_json::Value) -> Result<(), String> {
     written.map_err(|e| e.to_string())
 }
 
+/// Held while a state file is read, changed and written: `gh-prv-local reply` runs beside other
+/// replies and beside a review's saves, each in its own process. A file `lock` in the state
+/// folder, made by whoever holds it; one left by a killed run is taken over after 10 seconds, and
+/// after 5 seconds of waiting the write goes on without it (as before there was a lock).
+struct StateLock(Option<PathBuf>);
+
+impl StateLock {
+    fn take(state_dir: &Path) -> StateLock {
+        let _ = std::fs::create_dir_all(state_dir);
+        let p = state_dir.join("lock");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+                Ok(_) => return StateLock(Some(p)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && Instant::now() < deadline => {
+                    let age = std::fs::metadata(&p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+                    if age.is_some_and(|d| d > Duration::from_secs(10)) {
+                        let _ = std::fs::remove_file(&p);
+                    } else {
+                        std::thread::sleep(Duration::from_millis(15));
+                    }
+                }
+                Err(_) => return StateLock(None),
+            }
+        }
+    }
+}
+
+impl Drop for StateLock {
+    fn drop(&mut self) {
+        if let Some(p) = &self.0 {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
 /// Threads of `state` take the reply `saved` has for them: only `gh-prv-local reply` writes
 /// replies, so the saved one is never older than the page's.
 fn keep_replies(state: &mut serde_json::Value, saved: &serde_json::Value) {
@@ -609,6 +648,10 @@ fn save_reply(state_dir: &Path, id: &str, body: &str) -> Result<String, String> 
     if body.is_empty() {
         return Err("the reply is empty".into());
     }
+    if !state_dir.is_dir() {
+        return Err(unknown());
+    }
+    let _file = StateLock::take(state_dir);
     let mut files: Vec<PathBuf> = std::fs::read_dir(state_dir)
         .map_err(|_| unknown())?
         .flatten()
@@ -1105,6 +1148,30 @@ mod tests {
         assert!(save_reply(&dir, "dddd4444", "x").unwrap_err().contains("dddd4444"));
         assert!(save_reply(&dir, "aaaa1111", "  ").is_err());
         assert!(save_reply(&dir.join("missing"), "aaaa1111", "x").is_err());
+        assert!(!dir.join("missing").exists() && !dir.join("lock").exists(), "no folder made, no lock left");
+    }
+
+    #[test]
+    fn replies_given_at_the_same_time_are_all_kept() {
+        let dir = testutil::TempDir::new();
+        let ids: Vec<String> = (0..12).map(|i| format!("id{i:06}")).collect();
+        let threads: Vec<_> = ids.iter().map(|id| json!({ "id": id, "path": "a.rs", "line": 1 })).collect();
+        write_state(&dir, "main", &json!({ "threads": threads })).unwrap();
+        std::thread::scope(|s| {
+            for id in &ids {
+                let dir: &Path = &dir;
+                s.spawn(move || save_reply(dir, id, &format!("answer to {id}")).unwrap());
+            }
+        });
+        let st = read_state(&dir, "main").unwrap();
+        for (i, id) in ids.iter().enumerate() {
+            assert_eq!(st["threads"][i]["reply"]["body"], format!("answer to {id}"));
+        }
+        // A lock left by a killed run does not hold the next one up for good.
+        std::fs::write(dir.join("lock"), "").unwrap();
+        let t = Instant::now();
+        save_reply(&dir, &ids[0], "again").unwrap();
+        assert!(t.elapsed() < Duration::from_secs(8));
     }
 
     #[test]

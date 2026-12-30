@@ -474,6 +474,10 @@ await check('pending comments restored after the code changed: on their code whe
   await item.locator('.CommentsPanel-item').click()
   await settle()
   assert((await item.locator('.CommentsPanel-code').innerText()).includes('this line was rewritten'), 'the panel shows the code it was written on')
+  // Still pending: it can be edited or deleted there (it is nowhere on the diff).
+  await item.getByRole('button', { name: 'Comment actions' }).click()
+  assert((await page.getByRole('menuitem', { name: 'Edit' }).count()) === 1 && (await page.getByRole('menuitem', { name: 'Delete' }).count()) === 1, 'Edit and Delete in the panel')
+  await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Close comments panel' }).first().click()
 })
 
@@ -510,6 +514,7 @@ await check('submit a review: request changes with the comments (the outdated on
   assert(md.includes('Changes requested'), 'headline')
   assert(md.includes('(whole file)') && md.includes('line 18 (old/deleted side)'), 'both comments')
   assert(/line 17 \(old\/deleted side\) · id `stale001` · outdated/.test(md) && md.includes('(Outdated: the code changed'), 'the outdated comment says so')
+  assert(!md.includes('gh-prv-local reply'), 'an export does not offer `reply` (its threads are in the browser)')
   assert((md.match(/· outdated/g) ?? []).length === 1 && /· id `[a-z0-9]+`\n/.test(md), 'the others carry their id only')
   assert(md.includes('Please address these.'), 'summary')
   assert((await page.locator('.ReviewForm').count()) === 0, 'the review popup closed (it would cover the dialog)')
@@ -578,7 +583,6 @@ await check('a suggestion block: the review says to replace the commented lines 
   await page.evaluate(() => {
     const st = window.__prv.getState()
     st.addComment({ path: st.snapshot.files[0].path, side: 'RIGHT', line: 0, startLine: null, body: 'Rename it:\n```suggestion\nval renamed = 1\n```', snippet: [] })
-    st.addComment({ path: st.snapshot.files[0].path, side: 'RIGHT', line: 0, startLine: null, body: 'Plain ```suggestion in a sentence, and\n```kotlin\nval x = 1\n```', snippet: [] })
   })
   const review = () => page.evaluate(async () => {
     const st = window.__prv.getState()
@@ -593,6 +597,7 @@ await check('a suggestion block: the review says to replace the commented lines 
   await page.evaluate(() => {
     const st = window.__prv.getState()
     st.addComment({ path: st.snapshot.files[0].path, side: 'RIGHT', line: 0, startLine: null, body: 'No suggestion here: ```kotlin is not one', snippet: [] })
+    st.addComment({ path: st.snapshot.files[0].path, side: 'RIGHT', line: 0, startLine: null, body: 'Plain ```suggestion in a sentence, and\n```kotlin\nval x = 1\n```', snippet: [] })
   })
   assert(!(await review()).includes('suggested change'), 'not said when no comment has one')
 })

@@ -967,6 +967,11 @@ export function Thread({ c }: { c: ReviewComment }) {
   const [body, setBody] = useState(c.body)
   const [shown, setShown] = useState(false)
   const thread = isThread(c) ? c : null
+  const resolved = !!thread?.resolved
+  // Unresolved and resolved again, it folds again.
+  useEffect(() => {
+    if (!resolved) setShown(false)
+  }, [resolved])
   if (thread?.resolved && !shown)
     return (
       <button type="button" className="MinimizedThread ResolvedThread" id={`comment-${c.id}`} aria-label="Show resolved conversation" onClick={() => setShown(true)}>
