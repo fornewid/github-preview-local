@@ -35,6 +35,9 @@ const HEADLINE: Record<ReviewResult['event'], string> = {
   CONFIRM: 'Confirmed',
 }
 
+/** A ```suggestion block (github.com's suggested change) somewhere in a comment. */
+const SUGGESTION = /^ {0,3}(`{3,}|~{3,}) *suggestion\b/m
+
 /** Human- and agent-readable review summary printed by `gh-prv-local` on exit. */
 export function formatReview(r: ReviewResult, s: Snapshot): string {
   const out: string[] = []
@@ -79,6 +82,13 @@ export function formatReview(r: ReviewResult, s: Snapshot): string {
         '',
         'Each comment has an id. Once you have dealt with one, answer it in a sentence or two (what you changed, or why not) with ' +
           '`gh-prv-local reply <id> "<answer>"` (run in the same folder): the next review shows the answer in the comment\'s thread.',
+      )
+    if (r.comments.some((c) => SUGGESTION.test(c.body)))
+      out.push(
+        '',
+        'A ```suggestion block in a comment is a suggested change, as on github.com: replace the lines the comment is on ' +
+          '(its line, or its range of lines, shown in its snippet) with exactly the content of the block: nothing more, nothing less, ' +
+          'the indentation as written. An empty block deletes those lines. If you do not apply it as it is, say why in your answer.',
       )
     r.comments.forEach((c, i) => {
       const at = c.view ? ` in commit range ${c.view}` : c.commit !== r.head.sha ? ` at commit ${c.commit.slice(0, 7)}` : ''

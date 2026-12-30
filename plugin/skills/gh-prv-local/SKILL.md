@@ -64,7 +64,10 @@ When it exits, its stdout is the review:
   `path`, line(s), side, an id, the code snippet and the reviewer's text. Address each one (commit
   if the branch was committed before) and answer it in a sentence or two (what you changed, or why
   not) with `gh-prv-local reply <id> '<answer>'` (same `-C` folder; one command per comment): the
-  next round shows the answer in the comment's thread. Then open the next round without asking: run the same command line
+  next round shows the answer in the comment's thread. A ```` ```suggestion ```` block in a comment
+  is a suggested change, as on github.com: replace the commented lines (the comment's line or
+  range, shown in its snippet) with exactly the block's content, the indentation as written (an
+  empty block deletes them); say why if you do not apply it as it is. Then open the next round without asking: run the same command line
   as the first round again, in the background, and handle its result the same way. Ask the user
   instead when a comment needs their decision, or when a round brings back a comment you already
   addressed.

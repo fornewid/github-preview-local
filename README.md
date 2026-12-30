@@ -150,7 +150,9 @@ level is remembered); in a browser tab (and an export) use the browser's zoom.
   the last, or select them (drag over the line numbers, or click one and shift-click another) and
   click the last line's **+**. The comment button in a file header comments on the whole file. The comment box
   has GitHub's formatting toolbar, including *suggestions*; Cmd/Ctrl+Enter adds the comment (or
-  saves an edit), like its button.
+  saves an edit), like its button. A suggestion goes to the agent as what github.com's *Commit
+  suggestion* would do: the review tells it to replace the commented lines with exactly the
+  block's content.
 - **Submit review** → *Comment*, *Request changes* or **Confirm** (replaces *Approve*).
   - *Comment / Request changes*: the review is printed to stdout and gh-prv-local ends (the window
     closes; a tab says it is done, or with *Don't show this again* ticked closes itself).

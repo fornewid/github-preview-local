@@ -574,6 +574,29 @@ await check('earlier reviews: threads stay on their lines, follow moved code, ar
   await page.evaluate(() => window.__prv.getState().setTab('files'))
 })
 
+await check('a suggestion block: the review says to replace the commented lines with exactly its content', async () => {
+  await page.evaluate(() => {
+    const st = window.__prv.getState()
+    st.addComment({ path: st.snapshot.files[0].path, side: 'RIGHT', line: 0, startLine: null, body: 'Rename it:\n```suggestion\nval renamed = 1\n```', snippet: [] })
+    st.addComment({ path: st.snapshot.files[0].path, side: 'RIGHT', line: 0, startLine: null, body: 'Plain ```suggestion in a sentence, and\n```kotlin\nval x = 1\n```', snippet: [] })
+  })
+  const review = () => page.evaluate(async () => {
+    const st = window.__prv.getState()
+    await st.submit('COMMENT', '')
+    const md = window.__prv.getState().submitted.markdown
+    window.__prv.setState({ submitted: null })
+    return md
+  })
+  const md = await review()
+  assert(md.includes('A ```suggestion block in a comment is a suggested change') && md.includes('with exactly the content of the block'), `the review explains suggestions: ${md.slice(0, 600)}`)
+  assert(md.indexOf('A ```suggestion block') < md.indexOf('### 1.'), 'before the comments')
+  await page.evaluate(() => {
+    const st = window.__prv.getState()
+    st.addComment({ path: st.snapshot.files[0].path, side: 'RIGHT', line: 0, startLine: null, body: 'No suggestion here: ```kotlin is not one', snippet: [] })
+  })
+  assert(!(await review()).includes('suggested change'), 'not said when no comment has one')
+})
+
 // ---------------- Widths (github.com's responsive behaviour, docs/reference.md) ----------------
 await openExport(page, file, { query: '?diff=split', settings: { treeVisible: true }, wait: 1500 })
 const width = async (w) => {
