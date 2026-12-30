@@ -16,7 +16,7 @@ import {
 import { BranchName, Button, CounterLabel, Heading, IconButton, Label, StateLabel, TextInput } from '@primer/react'
 import { PageHeader } from '@primer/react/experimental'
 import { useShallow } from 'zustand/react/shallow'
-import { useStore, type Tab } from '../store'
+import { openComments, useStore, type Tab } from '../store'
 import { CopyButton, DiffSquares } from './common'
 import { plural } from '../diff/util'
 import type { ExistingPr } from '../types'
@@ -214,7 +214,7 @@ export function TabNav() {
   const s = useStore((st) => st.snapshot)!
   const tab = useStore((st) => st.tab)
   const setTab = useStore((st) => st.setTab)
-  const drafts = useStore((st) => st.drafts.length)
+  const drafts = useStore(openComments)
   const checks = useStore((st) => st.checks.length)
   const hideWs = useStore((st) => st.settings.hideWhitespace)
   const add = s.files.reduce((a, f) => a + (hideWs ? f.additionsW : f.additions), 0)

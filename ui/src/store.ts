@@ -11,12 +11,15 @@ import type {
   ReviewComment,
   ReviewEvent,
   ReviewResult,
+  ReviewThread,
   Side,
   Snapshot,
 } from './types'
 import { formatReview } from './output'
 import { contentKey, isViewed, sidePath, viewedKey, type ContentSide } from './diff/util'
 import { MEDIA, mediaMatches } from './media'
+import { contextOf, place } from './diff/anchor'
+import { parseHunks, splitLines } from './diff/parse'
 
 export type DiffView = 'split' | 'unified'
 export type Tab = 'conversation' | 'commits' | 'checks' | 'files'
@@ -127,6 +130,19 @@ export function panelLayout(s: Pick<Store, 'panel' | 'panelDialog' | 'tab'>, wid
   return { visible: open && (s.panelDialog || wide), docked: open && !s.panelDialog && wide }
 }
 
+/** A comment of a submitted review (as opposed to a pending one). */
+export const isThread = (c: ReviewComment): c is ReviewThread => 'round' in c
+
+/** Comments still asking for something: the pending ones and the unresolved threads. */
+export const openComments = (s: Pick<Store, 'drafts' | 'threads'>) => s.drafts.length + s.threads.filter((t) => !t.resolved).length
+
+/**
+ * The comments shown on the diff in `view`: made in that view (all changes, or the commit range),
+ * threads before pending ones, without the outdated ones (the comments panel has those).
+ */
+export const shownComments = (s: Pick<Store, 'drafts' | 'threads' | 'outdated'>, path: string, view: string) =>
+  [...s.threads, ...s.drafts].filter((c) => c.path === path && (c.view ?? '') === view && (!isThread(c) || s.outdated[c.id] === false))
+
 /** `from..to` for a commit range, '' for all changes. */
 export function viewKey(range: SnapshotQuery) {
   return range.from ? `${range.from.slice(0, 7)}..${(range.to ?? range.from).slice(0, 7)}` : ''
@@ -157,6 +173,15 @@ export interface Store {
   fileUI: Record<string, FileUI>
   viewed: Record<string, string>
   drafts: ReviewComment[]
+  /** Comments of the reviews submitted before, kept on the branch as threads. */
+  threads: ReviewThread[]
+  /**
+   * Per comment (pending or thread): its code changed or is gone, so it is not shown on a line.
+   * Absent until judged: in the comment's own view, once its file's text is there.
+   */
+  outdated: Record<string, boolean>
+  /** Content keys whose load is over (with text or without). */
+  settled: Record<string, true>
   composing: CommentTarget | null
   selection: Selection | null
   prTitle: string
@@ -197,6 +222,9 @@ export interface Store {
   addComment(c: Omit<ReviewComment, 'id' | 'createdAt' | 'commit' | 'view'>): void
   updateComment(id: string, body: string): void
   deleteComment(id: string): void
+  resolveThread(id: string, resolved: boolean): void
+  /** Places the comments of the current view in the code as it is now (see `outdated`). */
+  judge(): void
   setPr(title: string | null, body: string | null): void
   runCheck(name: string): Promise<CheckStatus>
   runAllChecks(): Promise<void>
@@ -214,7 +242,7 @@ const finished = (s: CheckStatus | undefined): s is 'success' | 'failure' | 'can
   s === 'success' || s === 'failure' || s === 'cancelled'
 
 function stateOf(s: Store): PersistedState {
-  return { viewed: s.viewed, drafts: s.drafts, prTitle: s.prTitle, prBody: s.prBody, lastReview: s.lastReview }
+  return { viewed: s.viewed, drafts: s.drafts, threads: s.threads, prTitle: s.prTitle, prBody: s.prBody, lastReview: s.lastReview }
 }
 
 /** Loads asked for (commit ranges): only the newest one's answer is used. */
@@ -254,6 +282,9 @@ export const useStore = create<Store>((set, get) => ({
   fileUI: {},
   viewed: {},
   drafts: [],
+  threads: [],
+  outdated: {},
+  settled: {},
   composing: null,
   selection: null,
   prTitle: '',
@@ -278,6 +309,7 @@ export const useStore = create<Store>((set, get) => ({
         loading: false,
         viewed: st.viewed ?? {},
         drafts: st.drafts ?? [],
+        threads: st.threads ?? [],
         prTitle: st.prTitle || snapshot.title,
         prBody: st.prBody ?? snapshot.body,
         lastReview: st.lastReview ?? null,
@@ -286,6 +318,7 @@ export const useStore = create<Store>((set, get) => ({
       set({ error: String(e), loading: false })
       return
     }
+    get().judge()
     if (!connected(t)) return
     // Taken over as it is (not saved again): every page of the review then saves the same state.
     t.onState?.((st) => {
@@ -293,10 +326,12 @@ export const useStore = create<Store>((set, get) => ({
       set((s) => ({
         viewed: st.viewed ?? {},
         drafts: st.drafts ?? [],
+        threads: st.threads ?? [],
         prTitle: st.prTitle || s.prTitle,
         prBody: st.prBody ?? s.prBody,
         lastReview: st.lastReview ?? null,
       }))
+      get().judge()
     })
     t.onGone?.(() => {
       if (!get().submitted) set({ error: 'gh-prv-local is no longer running, so this page cannot do anything. Close it and run gh-prv-local again.' })
@@ -353,7 +388,8 @@ export const useStore = create<Store>((set, get) => ({
       // A newer load was asked for meanwhile: this one is stale.
       if (id !== reloads) return false
       // Invalidate contents only once the new snapshot is current on both sides.
-      set((s) => ({ snapshot, range, loading: false, generation: s.generation + 1, contents: {}, hl: {}, fileUI: {} }))
+      set((s) => ({ snapshot, range, loading: false, generation: s.generation + 1, contents: {}, settled: {}, hl: {}, fileUI: {} }))
+      get().judge()
       return true
     } catch (e) {
       if (id === reloads) set({ error: String(e), loading: false })
@@ -445,14 +481,18 @@ export const useStore = create<Store>((set, get) => ({
         .getContents(f, side)
         .then((text) => {
           if (get().generation !== generation) return
-          set((s) => ({ contents: { ...s.contents, [key]: text } }))
+          set((s) => ({ contents: { ...s.contents, [key]: text }, settled: { ...s.settled, [key]: true } }))
+          get().judge()
           if (text != null)
             void highlightFile(text, sidePath(f, side)).then((lines) => {
               if (get().generation === generation) set((s) => ({ hl: { ...s.hl, [key]: lines } }))
             })
         })
         .catch(() => {
-          /* contents stay null: no expansion / highlighting for this file */
+          // Contents stay null: no expansion / highlighting for this file.
+          if (get().generation !== generation) return
+          set((s) => ({ settled: { ...s.settled, [key]: true } }))
+          get().judge()
         })
     }
   },
@@ -461,16 +501,77 @@ export const useStore = create<Store>((set, get) => ({
   compose: (composing) => set({ composing }),
 
   addComment(c) {
-    const { snapshot, range } = get()
+    const { snapshot, range, contents } = get()
+    const file = snapshot!.files.find((f) => f.path === c.path)
+    const text = file && c.line > 0 ? contents[contentKey(file, c.side === 'LEFT' ? 'old' : 'new')] : null
     const comment: ReviewComment = {
       ...c,
       id: Math.random().toString(36).slice(2, 10),
       createdAt: new Date().toISOString(),
       commit: range.to ?? snapshot!.head.sha,
       view: viewKey(range),
+      context: text != null ? contextOf(splitLines(text), c.startLine ?? c.line, c.line) : null,
     }
-    set((s) => ({ drafts: [...s.drafts, comment], composing: null, selection: null }))
+    set((s) => ({ drafts: [...s.drafts, comment], outdated: { ...s.outdated, [comment.id]: false }, composing: null, selection: null }))
     persist(get)
+  },
+
+  resolveThread(id, resolved) {
+    set((s) => ({ threads: s.threads.map((t) => (t.id === id ? { ...t, resolved } : t)) }))
+    persist(get)
+  },
+
+  judge() {
+    const s = get()
+    const snap = s.snapshot
+    if (!snap || s.loading) return
+    const view = viewKey(s.range)
+    const outdated = { ...s.outdated }
+    const wanted: FileDiff[] = []
+    const texts = new Map<string, string[] | null>()
+    let moved = false
+    const one = <T extends ReviewComment>(c: T): T => {
+      const v = c.view ?? ''
+      // Made in a commit range that is no longer on the branch (rebased away).
+      if (v && !v.split('..').every((p) => snap.commits.some((k) => k.sha.startsWith(p)))) {
+        outdated[c.id] = true
+        return c
+      }
+      // Judged against the code it was made on: all changes, or its own commit range.
+      if (v !== view) return c
+      const f = snap.files.find((x) => x.path === c.path)
+      const side: ContentSide = c.side === 'LEFT' ? 'old' : 'new'
+      if (!f || (c.line > 0 && (f.binary || f.submodule || f.status === (side === 'old' ? 'added' : 'deleted')))) {
+        outdated[c.id] = true
+        return c
+      }
+      if (c.line === 0) {
+        outdated[c.id] = false
+        return c
+      }
+      const key = contentKey(f, side)
+      if (!s.settled[key]) {
+        wanted.push(f)
+        return c
+      }
+      if (!texts.has(key)) texts.set(key, s.contents[key] != null ? splitLines(s.contents[key]!) : null)
+      const lines = texts.get(key)!
+      const at = place(c, lines, parseHunks(f.patch))
+      outdated[c.id] = at === 'outdated'
+      if (typeof at === 'string' || !lines) return c
+      // Kept with the comment: where its code is now, and what is around it there.
+      const context = contextOf(lines, at.startLine ?? at.line, at.line)
+      if (at.line === c.line && JSON.stringify(context) === JSON.stringify(c.context ?? null)) return c
+      moved = true
+      return { ...c, line: at.line, startLine: at.startLine, context }
+    }
+    const threads = s.threads.map(one)
+    const drafts = s.drafts.map(one)
+    const changed = Object.keys(outdated).some((id) => outdated[id] !== s.outdated[id])
+    if (moved) set({ threads, drafts, outdated })
+    else if (changed) set({ outdated })
+    if (moved) persist(get)
+    for (const f of wanted) get().ensureContents(f)
   },
 
   updateComment(id, body) {
@@ -531,6 +632,10 @@ export const useStore = create<Store>((set, get) => ({
   async submit(event, body, publish) {
     const { transport, snapshot, drafts, prTitle, prBody } = get()
     if (!transport || !snapshot) return
+    const at = new Date().toISOString()
+    // The comments stay on the branch as threads of this review.
+    const round = get().threads.reduce((n, t) => Math.max(n, t.round), 0) + 1
+    const threads: ReviewThread[] = [...get().threads, ...drafts.map((d) => ({ ...d, round, submittedAt: at, event }))]
     if (event === 'CONFIRM' && !canConfirm(get())) throw new Error('Confirm needs all commits selected (and, to push, gh-prv-local running).')
     let pub: ReviewResult['publish'] = null
     if (event === 'CONFIRM' && publish && snapshot.publish) {
@@ -554,10 +659,10 @@ export const useStore = create<Store>((set, get) => ({
     }
     const markdown = formatReview(result, snapshot)
     clearTimeout(saveTimer)
-    const lastReview = { head: snapshot.head.sha, at: new Date().toISOString() }
-    // Persist the cleared drafts *before* gh-prv-local exits (it clears them too), after any save
-    // still on its way; a failed save never loses the review.
-    saving = saving.then(() => transport.saveState(snapshot, { ...stateOf(get()), drafts: [], lastReview }).catch(() => {}))
+    const lastReview = { head: snapshot.head.sha, at }
+    // Persist the comments as threads (no longer pending) *before* gh-prv-local exits (it clears
+    // the pending ones too), after any save still on its way; a failed save never loses the review.
+    saving = saving.then(() => transport.saveState(snapshot, { ...stateOf(get()), drafts: [], threads, lastReview }).catch(() => {}))
     await saving
     try {
       await transport.submit(result, markdown)
@@ -568,7 +673,7 @@ export const useStore = create<Store>((set, get) => ({
       throw e
     }
     // The review popup closes (on github.com the page moves on), leaving the "submitted" dialog.
-    set({ busy: null, submitted: { result, markdown }, drafts: [], lastReview, reviewDraft: EMPTY_REVIEW, reviewOpen: false })
+    set({ busy: null, submitted: { result, markdown }, drafts: [], threads, lastReview, reviewDraft: EMPTY_REVIEW, reviewOpen: false })
   },
 }))
 

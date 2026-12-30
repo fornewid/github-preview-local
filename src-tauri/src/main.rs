@@ -345,11 +345,16 @@ impl AppState {
         }
         let Some(cur) = self.current() else { return Ok(()) };
         let _one = self.state_lock.lock().map_err(|e| e.to_string())?;
-        // After the submit, a save still on its way keeps what it says except the comments.
+        // After the submit, a save still on its way keeps what it says except the comments: none
+        // is pending any more, and the threads are the ones saved with the review.
         let mut state = state.clone();
         if self.submitted.load(Ordering::SeqCst) {
+            let threads = read_state(&self.state_dir, &cur.snapshot.head.name).and_then(|mut st| st.get_mut("threads").map(serde_json::Value::take));
             if let Some(obj) = state.as_object_mut() {
                 obj.insert("drafts".into(), serde_json::json!([]));
+                if let Some(threads) = threads {
+                    obj.insert("threads".into(), threads);
+                }
             }
         }
         write_state(&self.state_dir, &cur.snapshot.head.name, &state)

@@ -126,12 +126,25 @@ export interface ReviewComment {
   commit: string
   /** Commit range the comment was made in (`from..to`); empty for "all changes". */
   view?: string | null
+  /** The lines before and after the commented ones then: tells the same code apart once it moved. */
+  context?: [string[], string[]] | null
+}
+
+/** A comment of a submitted review: it stays on the branch as a thread, like on a pull request. */
+export interface ReviewThread extends ReviewComment {
+  /** The review it went out with: 1 for the branch's first review. */
+  round: number
+  submittedAt: string
+  event: ReviewEvent
+  resolved?: boolean
 }
 
 export interface PersistedState {
   /** path -> key (oldSha:newSha) at the time it was marked viewed */
   viewed: Record<string, string>
   drafts: ReviewComment[]
+  /** Comments of the reviews submitted so far. */
+  threads?: ReviewThread[]
   prTitle?: string | null
   prBody?: string | null
   /** Head commit of the last submitted review ("Changes since your last review"). */

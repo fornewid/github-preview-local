@@ -5,6 +5,7 @@ import {
   CommentIcon,
   DotFillIcon,
   EllipsisIcon,
+  EyeIcon,
   GitCommitIcon,
   GitPullRequestIcon,
   KebabHorizontalIcon,
@@ -20,7 +21,7 @@ import { Avatar, CopyButton, copyText } from './common'
 import { ChecksStatusBadge, ConflictsBadge, conflictsText, confirmLabel, useChecksSummary } from './PageHeader'
 import { commitLine } from './changes/Toolbar'
 import { commitAuthors, longDate, plural } from '../diff/util'
-import type { CheckState, CheckStatus, Commit } from '../types'
+import type { CheckState, CheckStatus, Commit, ReviewEvent, ReviewThread } from '../types'
 
 export function CheckStatusIcon({ status }: { status: CheckStatus }) {
   switch (status) {
@@ -39,10 +40,29 @@ export function CheckStatusIcon({ status }: { status: CheckStatus }) {
   }
 }
 
+const REVIEWED: Record<ReviewEvent, string> = {
+  COMMENT: 'reviewed',
+  REQUEST_CHANGES: 'requested changes',
+  CONFIRM: 'approved these changes',
+}
+
 export function ConversationTab() {
   const s = useStore((st) => st.snapshot)!
   const drafts = useStore((st) => st.drafts)
+  const threads = useStore((st) => st.threads)
+  const outdated = useStore((st) => st.outdated)
   const setTab = useStore((st) => st.setTab)
+  // The reviews submitted so far, by their comments (a review without comments left none).
+  const rounds = useMemo(() => {
+    const by = new Map<number, ReviewThread[]>()
+    for (const t of threads) by.set(t.round, [...(by.get(t.round) ?? []), t])
+    return [...by.entries()].sort((a, b) => a[0] - b[0])
+  }, [threads])
+  const showComments = (e: React.MouseEvent) => {
+    e.preventDefault()
+    setTab('files')
+    useStore.getState().setPanel('comments')
+  }
   const openReview = useStore((st) => st.openReview)
   const transport = useStore((st) => st.transport)
   const range = useStore((st) => st.range)
@@ -64,6 +84,26 @@ export function ConversationTab() {
         {s.commits.map((c) => (
           <TimelineCommit key={c.sha} c={c} />
         ))}
+        {rounds.map(([round, list]) => {
+          const resolved = list.filter((t) => t.resolved).length
+          const old = list.filter((t) => outdated[t.id]).length
+          return (
+            <div className="TimelineItem" key={round} data-review={round}>
+              <div className="TimelineItem-badge">
+                <EyeIcon size={16} />
+              </div>
+              <div className="TimelineItem-body">
+                <Avatar name={s.author} size={20} /> <strong>{s.author}</strong> {REVIEWED[list[0].event]} on {longDate(list[0].submittedAt)} ·{' '}
+                {plural(list.length, 'comment')}
+                {resolved > 0 && `, ${resolved} resolved`}
+                {old > 0 && `, ${old} outdated`} ·{' '}
+                <a href="#files" onClick={showComments}>
+                  view comments
+                </a>
+              </div>
+            </div>
+          )
+        })}
         {drafts.length > 0 && (
           <div className="TimelineItem">
             <div className="TimelineItem-badge">

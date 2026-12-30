@@ -157,12 +157,17 @@ level is remembered); in a browser tab (and an export) use the browser's zoom.
     *draft*, then `gh-prv-local` pushes the reviewed commit and runs `gh pr create` (or reuses the
     open PR). Also available from the **Conversation** tab, which shows the local checks and whether
     the branch conflicts with the base branch.
+- The comments of a submitted review stay on the branch as threads, like on a pull request: the
+  next round shows them on their lines (they follow their code when it moves), and *Resolve
+  conversation* folds one away. A thread whose code changed or is gone is **Outdated**: it leaves
+  the diff and stays in the *Comments* panel, with the code it was made on. *Conversation* lists
+  the reviews so far.
 - *All commits* → *Changes since your last review* shows only the commits added since you last
   submitted a review. A commit's title (in *Commits* or *Conversation*) shows just that commit.
 - Cmd/Ctrl + F: the browser's find in a browser tab. The native window opens its own find bar:
   Enter / Shift+Enter (or Cmd/Ctrl + G) go through the matches, opening collapsed files on the
   way; Escape closes it.
-- Pending comments, *Viewed* state and the last review are saved in `.git/gh-prv-local/` (never committed).
+- Pending comments, the threads of earlier reviews, *Viewed* state and the last review are saved in `.git/gh-prv-local/` (never committed).
 - *Open in editor* (a file's menu) uses `GH_PRV_LOCAL_EDITOR` (a GUI editor command, such as
   `subl`: it opens without a terminal), else VS Code's `code`, else the system's text editor.
 

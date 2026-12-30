@@ -1185,6 +1185,12 @@ div[data-component='ActionMenu.Overlay'] {
 .ReviewComment-edit {
   margin-top: 8px;
 }
+.ReviewThread-footer {
+  display: flex;
+  gap: 8px;
+  padding: 8px 16px;
+  border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
 .MinimizedThread {
   display: flex;
   align-items: center;
@@ -1525,6 +1531,38 @@ div.CommitPicker[data-width] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.CommentsPanel-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 16px 12px;
+  border-bottom: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+.CommentsPanel-item[aria-expanded='true'] {
+  border-bottom: 0;
+}
+.CommentsPanel-code {
+  margin: 0;
+  padding: 8px;
+  overflow-x: auto;
+  font: 12px/20px var(--fontStack-monospace);
+  background-color: var(--bgColor-muted);
+  border-radius: var(--borderRadius-medium);
+}
+.CommentsPanel-detail .ReviewThread-footer {
+  padding: 8px 0 0;
+}
+.Label.Label--secondary {
+  display: inline-block;
+  flex: none;
+  padding: 0 7px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--fgColor-muted);
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: 2em;
 }
 .Label.Label--attention {
   display: inline-block;

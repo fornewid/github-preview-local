@@ -17,7 +17,7 @@ import { ActionList, ActionMenu, Button, IconButton, Label, Tooltip } from '@pri
 import { useShallow } from 'zustand/react/shallow'
 import { useMediaQuery } from '../../layout'
 import { MEDIA } from '../../media'
-import { useStore, viewKey, type CommentTarget } from '../../store'
+import { isThread, shownComments, useStore, viewKey, type CommentTarget } from '../../store'
 import { connected } from '../../transport'
 import { parseHunks, splitLines, type DiffLine } from '../../diff/parse'
 import {
@@ -35,8 +35,8 @@ import {
 } from '../../diff/model'
 import type { HlLines, Run } from '../../diff/highlight'
 import type { Range } from '../../diff/word'
-import { anchorFor, codeownersFor, contentKey, isImage, isViewed, ownersLabel, sizeDelta, tabSizeFor } from '../../diff/util'
-import type { FileDiff, ReviewComment, Side } from '../../types'
+import { anchorFor, codeownersFor, contentKey, isImage, isViewed, ownersLabel, shortDate, sizeDelta, tabSizeFor } from '../../diff/util'
+import type { FileDiff, ReviewComment, ReviewThread, Side } from '../../types'
 import { Avatar, CopyButton, DiffSquares, Markdown, copyText } from '../common'
 import { EditForm, MarkdownEditor } from '../MarkdownEditor'
 import { ImageDiff } from './ImageDiff'
@@ -515,7 +515,7 @@ function DiffTable(p: TableProps) {
   const view = useStore((st) => viewKey(st.range))
   const minimize = useStore((st) => st.settings.minimizeComments)
   const comments = useStore(
-    useShallow((st) => st.drafts.filter((d) => d.path === path && d.line > 0 && (d.view ?? '') === view)),
+    useShallow((st) => shownComments(st, path, view).filter((d) => d.line > 0)),
   )
   const composing = useStore((st) => (st.composing?.path === path && st.composing.line > 0 ? st.composing : null))
   const sel = useStore((st) => (st.selection?.path === path ? st.selection : null))
@@ -873,7 +873,7 @@ function lineRef(t: { side: Side; line: number; startLine?: number | null }) {
 
 function FileComments({ file, composing }: { file: FileDiff; composing: boolean }) {
   const view = useStore((st) => viewKey(st.range))
-  const comments = useStore(useShallow((st) => st.drafts.filter((d) => d.path === file.path && d.line === 0 && (d.view ?? '') === view)))
+  const comments = useStore(useShallow((st) => shownComments(st, file.path, view).filter((d) => d.line === 0)))
   const target = useStore((st) => st.composing)
   if (!comments.length && !composing) return null
   return (
@@ -955,18 +955,32 @@ function MinimizedThreads({ comments }: { comments: ReviewComment[] }) {
   )
 }
 
-function Thread({ c }: { c: ReviewComment }) {
+/**
+ * A comment on the diff: a pending one (edited or deleted until the review goes out), or a thread
+ * of an earlier review, which can be resolved. A resolved thread is one line until opened.
+ */
+export function Thread({ c }: { c: ReviewComment }) {
   const author = useStore((st) => st.snapshot?.author ?? 'you')
   const { updateComment, deleteComment } = useStore.getState()
   const [editing, setEditing] = useState(false)
   const [body, setBody] = useState(c.body)
+  const [shown, setShown] = useState(false)
+  const thread = isThread(c) ? c : null
+  if (thread?.resolved && !shown)
+    return (
+      <button type="button" className="MinimizedThread ResolvedThread" id={`comment-${c.id}`} aria-label="Show resolved conversation" onClick={() => setShown(true)}>
+        <Avatar name={author} size={16} />
+        <span className="MinimizedThread-text">{c.body.split('\n')[0]}</span>
+        <span className="Label Label--secondary">Resolved</span>
+      </button>
+    )
   return (
     <div className="ReviewThread" id={`comment-${c.id}`}>
       <div className="ReviewComment">
         <div className="ReviewComment-header">
           <Avatar name={author} size={24} />
           <strong className="ReviewComment-author">{author}</strong>
-          <Label variant="attention">Pending</Label>
+          {thread ? <span className="ReviewComment-meta">on {shortDate(thread.submittedAt)}</span> : <Label variant="attention">Pending</Label>}
           {lineRef(c) && <span className="ReviewComment-meta">{lineRef(c)}</span>}
           <span className="ReviewComment-actions">
             <ActionMenu>
@@ -975,19 +989,25 @@ function Thread({ c }: { c: ReviewComment }) {
               </ActionMenu.Anchor>
               <ActionMenu.Overlay align="end">
                 <ActionList>
-                  <ActionList.Item
-                    onSelect={() => {
-                      setBody(c.body)
-                      setEditing(true)
-                    }}
-                  >
-                    Edit
-                  </ActionList.Item>
+                  {!thread && (
+                    <ActionList.Item
+                      onSelect={() => {
+                        setBody(c.body)
+                        setEditing(true)
+                      }}
+                    >
+                      Edit
+                    </ActionList.Item>
+                  )}
                   <ActionList.Item onSelect={() => void copyText(c.body)}>Copy text</ActionList.Item>
-                  <ActionList.Divider />
-                  <ActionList.Item variant="danger" onSelect={() => deleteComment(c.id)}>
-                    Delete
-                  </ActionList.Item>
+                  {!thread && (
+                    <>
+                      <ActionList.Divider />
+                      <ActionList.Item variant="danger" onSelect={() => deleteComment(c.id)}>
+                        Delete
+                      </ActionList.Item>
+                    </>
+                  )}
                 </ActionList>
               </ActionMenu.Overlay>
             </ActionMenu>
@@ -1014,6 +1034,24 @@ function Thread({ c }: { c: ReviewComment }) {
           <Markdown source={c.body} className="ReviewComment-body" />
         )}
       </div>
+      {thread && <ThreadFooter thread={thread} onHide={thread.resolved ? () => setShown(false) : undefined} />}
+    </div>
+  )
+}
+
+/** Under a thread: github.com's *Resolve conversation* (and back). */
+export function ThreadFooter({ thread, onHide }: { thread: ReviewThread; onHide?: () => void }) {
+  const { resolveThread } = useStore.getState()
+  return (
+    <div className="ReviewThread-footer">
+      <Button size="small" onClick={() => resolveThread(thread.id, !thread.resolved)}>
+        {thread.resolved ? 'Unresolve conversation' : 'Resolve conversation'}
+      </Button>
+      {onHide && (
+        <Button size="small" variant="invisible" onClick={onHide}>
+          Hide resolved
+        </Button>
+      )}
     </div>
   )
 }

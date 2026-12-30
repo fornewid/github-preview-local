@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { CommentDiscussionIcon, XIcon } from '@primer/octicons-react'
 import { Dialog, IconButton, SegmentedControl } from '@primer/react'
-import { useStore } from '../../store'
-import { Avatar } from '../common'
-import { revealFile } from './DiffEntry'
+import { isThread, shownComments, useStore, viewKey } from '../../store'
+import type { ReviewComment } from '../../types'
+import { Avatar, Markdown } from '../common'
+import { revealFile, ThreadFooter } from './DiffEntry'
 import { clampSidePanel, setSidePanelWidth, SIDE_PANEL, useSidePanelWidth } from '../../layout'
 
 /**
@@ -132,8 +133,12 @@ function SidePanelDivider({ width, onResizeEnd }: { width: number; onResizeEnd: 
 
 function CommentsPanel() {
   const drafts = useStore((st) => st.drafts)
-  const author = useStore((st) => st.snapshot?.author ?? 'you')
+  const threads = useStore((st) => st.threads)
   const [filter, setFilter] = useState(1)
+  // Pending comments first, then the threads, the latest review first.
+  const all = useMemo(() => [...drafts, ...[...threads].sort((a, b) => b.round - a.round)], [drafts, threads])
+  // Every comment is the reviewer's own ("Mine"); a resolved thread is not "Unresolved".
+  const shown = filter === 1 ? all.filter((c) => !(isThread(c) && c.resolved)) : all
   return (
     <div className="CommentsPanel">
       <div className="CommentsPanel-filters">
@@ -143,39 +148,66 @@ function CommentsPanel() {
           <SegmentedControl.Button selected={filter === 2}>Mine</SegmentedControl.Button>
         </SegmentedControl>
       </div>
-      {drafts.length === 0 ? (
+      {shown.length === 0 ? (
         <div className="CommentsPanel-empty">
           <CommentDiscussionIcon size={24} />
-          <h3>No review comments yet</h3>
-          <p>Click + on a line to add a comment for your AI agent.</p>
+          <h3>{all.length ? 'No unresolved comments' : 'No review comments yet'}</h3>
+          <p>{all.length ? 'Every conversation is resolved.' : 'Click + on a line to add a comment for your AI agent.'}</p>
         </div>
       ) : (
         <ul className="CommentsPanel-list">
-          {drafts.map((c) => (
-            <li key={c.id}>
-              <button
-                type="button"
-                className="CommentsPanel-item"
-                onClick={() => {
-                  useStore.getState().setTab('files')
-                  revealFile(c.path, `comment-${c.id}`)
-                }}
-              >
-                <span className="CommentsPanel-path">
-                  {c.path}
-                  {c.line > 0 && <span className="fgColor-muted"> {c.side === 'LEFT' ? 'L' : 'R'}{c.line}</span>}
-                </span>
-                <span className="CommentsPanel-meta">
-                  <Avatar name={author} size={16} />
-                  <strong>{author}</strong>
-                  <span className="Label Label--attention">Pending</span>
-                </span>
-                <span className="CommentsPanel-body">{c.body.split('\n')[0]}</span>
-              </button>
-            </li>
+          {shown.map((c) => (
+            <PanelComment key={c.id} c={c} />
           ))}
         </ul>
       )}
     </div>
+  )
+}
+
+/**
+ * A comment in the panel. One shown on the diff is a link to it. An outdated one (its code changed
+ * or is gone), or one made on other commits than the ones shown, opens here instead, with the
+ * code it was made on.
+ */
+function PanelComment({ c }: { c: ReviewComment }) {
+  const author = useStore((st) => st.snapshot?.author ?? 'you')
+  const outdated = useStore((st) => st.outdated[c.id])
+  const onDiff = useStore((st) => shownComments(st, c.path, viewKey(st.range)).some((x) => x.id === c.id))
+  const [open, setOpen] = useState(false)
+  const thread = isThread(c) ? c : null
+  return (
+    <li>
+      <button
+        type="button"
+        className="CommentsPanel-item"
+        aria-expanded={onDiff ? undefined : open}
+        onClick={() => {
+          if (!onDiff) return setOpen(!open)
+          useStore.getState().setTab('files')
+          revealFile(c.path, `comment-${c.id}`)
+        }}
+      >
+        <span className="CommentsPanel-path">
+          {c.path}
+          {c.line > 0 && <span className="fgColor-muted"> {c.side === 'LEFT' ? 'L' : 'R'}{c.line}</span>}
+        </span>
+        <span className="CommentsPanel-meta">
+          <Avatar name={author} size={16} />
+          <strong>{author}</strong>
+          {!thread && <span className="Label Label--attention">Pending</span>}
+          {outdated && thread && <span className="Label Label--attention">Outdated</span>}
+          {thread?.resolved && <span className="Label Label--secondary">Resolved</span>}
+        </span>
+        {!open && <span className="CommentsPanel-body">{c.body.split('\n')[0]}</span>}
+      </button>
+      {open && !onDiff && (
+        <div className="CommentsPanel-detail">
+          {c.snippet.length > 0 && <pre className="CommentsPanel-code">{c.snippet.join('\n')}</pre>}
+          <Markdown source={c.body} />
+          {thread && <ThreadFooter thread={thread} />}
+        </div>
+      )}
+    </li>
   )
 }

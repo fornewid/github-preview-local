@@ -25,7 +25,7 @@ import {
   TextInput,
 } from '@primer/react'
 import { KeybindingHint } from '@primer/react/experimental'
-import { confirmBlocked, useOpenPr, useStore } from '../../store'
+import { confirmBlocked, openComments, useOpenPr, useStore } from '../../store'
 import { connected } from '../../transport'
 import type { Commit, ReviewEvent } from '../../types'
 import { commitAuthors, isViewed, plural, shortDate } from '../../diff/util'
@@ -40,7 +40,7 @@ export function ChangesToolbar() {
   const apply = useStore((st) => st.applySettings)
   const panel = useVisiblePanel()
   const setPanel = useStore((st) => st.setPanel)
-  const drafts = useStore((st) => st.drafts.length)
+  const drafts = useStore(openComments)
   const treePane = useTreeBeside()
   const ref = useRef<HTMLElement>(null)
   // Same thresholds as the container queries in prv.css (the toolbar is the container).
