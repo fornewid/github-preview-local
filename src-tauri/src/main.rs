@@ -592,38 +592,18 @@ fn write_state_file(p: &Path, state: &serde_json::Value) -> Result<(), String> {
 }
 
 /// Held while a state file is read, changed and written: `gh-prv-local reply` runs beside other
-/// replies and beside a review's saves, each in its own process. A file `lock` in the state
-/// folder, made by whoever holds it; one left by a killed run is taken over after 10 seconds, and
-/// after 5 seconds of waiting the write goes on without it (as before there was a lock).
-struct StateLock(Option<PathBuf>);
+/// replies and beside a review's saves, each in its own process. The system's lock on the file
+/// `lock` in the state folder: it waits for the holder (each holds it for one write) and is gone
+/// with its process, so a killed run leaves nothing to clean up. Where the folder cannot be
+/// written or files cannot be locked, the write goes on without it.
+struct StateLock(#[allow(dead_code)] Option<std::fs::File>);
 
 impl StateLock {
     fn take(state_dir: &Path) -> StateLock {
         let _ = std::fs::create_dir_all(state_dir);
-        let p = state_dir.join("lock");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
-                Ok(_) => return StateLock(Some(p)),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && Instant::now() < deadline => {
-                    let age = std::fs::metadata(&p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
-                    if age.is_some_and(|d| d > Duration::from_secs(10)) {
-                        let _ = std::fs::remove_file(&p);
-                    } else {
-                        std::thread::sleep(Duration::from_millis(15));
-                    }
-                }
-                Err(_) => return StateLock(None),
-            }
-        }
-    }
-}
-
-impl Drop for StateLock {
-    fn drop(&mut self) {
-        if let Some(p) = &self.0 {
-            let _ = std::fs::remove_file(p);
-        }
+        let file = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(state_dir.join("lock")).ok();
+        // Unlocked when the file is closed (dropped).
+        StateLock(file.filter(|f| f.lock().is_ok()))
     }
 }
 
@@ -1148,7 +1128,7 @@ mod tests {
         assert!(save_reply(&dir, "dddd4444", "x").unwrap_err().contains("dddd4444"));
         assert!(save_reply(&dir, "aaaa1111", "  ").is_err());
         assert!(save_reply(&dir.join("missing"), "aaaa1111", "x").is_err());
-        assert!(!dir.join("missing").exists() && !dir.join("lock").exists(), "no folder made, no lock left");
+        assert!(!dir.join("missing").exists(), "no folder made for a repository without reviews");
     }
 
     #[test]
@@ -1167,11 +1147,24 @@ mod tests {
         for (i, id) in ids.iter().enumerate() {
             assert_eq!(st["threads"][i]["reply"]["body"], format!("answer to {id}"));
         }
-        // A lock left by a killed run does not hold the next one up for good.
-        std::fs::write(dir.join("lock"), "").unwrap();
+        // The lock file stays (the lock on it does not): the next write is not held up.
+        assert!(dir.join("lock").exists());
         let t = Instant::now();
         save_reply(&dir, &ids[0], "again").unwrap();
-        assert!(t.elapsed() < Duration::from_secs(8));
+        assert!(t.elapsed() < Duration::from_secs(2));
+        // One holder at a time.
+        let held = StateLock::take(&dir);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|s| {
+            let dir: &Path = &dir;
+            s.spawn(move || {
+                let _second = StateLock::take(dir);
+                tx.send(()).unwrap();
+            });
+            assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "the second waits for the first");
+            drop(held);
+            assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "and gets it once the first lets go");
+        });
     }
 
     #[test]

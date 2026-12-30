@@ -481,6 +481,48 @@ await check('pending comments restored after the code changed: on their code whe
   await page.getByRole('button', { name: 'Close comments panel' }).first().click()
 })
 
+await check('placing a saved comment: same line, moved code, look-alike lines, changed code', async () => {
+  const got = await page.evaluate(() => {
+    const { place, contextOf } = window.__prv
+    const file = (n) => Array.from({ length: n }, (_, i) => `line ${i + 1} of the file`)
+    const comment = (lines, start, end, extra = {}) => ({
+      id: 'x', path: 'f', side: 'RIGHT', line: end, startLine: start === end ? null : start, body: '', createdAt: '', commit: '',
+      snippet: lines.slice(start - 1, end).map((l) => ' ' + l), context: contextOf(lines, start, end), ...extra,
+    })
+    const out = {}
+    const old = file(50)
+    out.same = place(comment(old, 48, 48), old, [])
+    // Lines removed above, the file now ends before the old line number.
+    out.shrunk = place(comment(old, 48, 48), old.slice(5), [])
+    out.range = place(comment(old, 10, 12), ['new first line', ...old], [])
+    out.changed = place(comment(old, 48, 48), old.map((l, i) => (i === 47 ? 'rewritten' : l)), [])
+    out.gone = place(comment(old, 48, 48), old.slice(0, 10), [])
+    // Two `}`: the comment is on the second; a line added above keeps it on its own `}`.
+    const braces = ['fun a() {', '  one()', '}', 'fun b() {', '  two()', '}', 'end']
+    const onSecond = comment(braces, 6, 6)
+    out.brace = place(onSecond, ['// new', ...braces], [])
+    // The other `}` lands on the saved line number: the surroundings tell them apart.
+    out.braceSwap = place(onSecond, ['}', 'fun b() {', '  two()', '}', 'end', '}', 'tail'], [])
+    // Its own `}` is gone, another `}` is left: not the same code.
+    out.braceGone = place(onSecond, ['fun a() {', '  one()', '}', 'fun b() {', '  two()', 'end'], [])
+    // Still on its line, one line next to it edited: it stays (even with a twin block elsewhere).
+    const twin = ['a', 'b', 'x()', 'c', 'd', 'e', 'a', 'b', 'x()', 'c', 'd', 'e']
+    out.stays = place(comment(twin, 9, 9), twin.map((l, i) => (i === 9 ? 'c2' : l)), [])
+    // No file text: the diff's lines answer for the lines they show.
+    const hunks = [{ lines: [{ type: 'add', oldNo: null, newNo: 48, text: old[47] }] }]
+    out.hunkSame = place(comment(old, 48, 48), null, hunks)
+    out.hunkChanged = place(comment(old, 48, 48, { snippet: ['+other'] }), null, hunks)
+    out.hunkUnknown = place(comment(old, 30, 30), null, hunks)
+    return out
+  })
+  const want = {
+    same: { line: 48, startLine: null }, shrunk: { line: 43, startLine: null }, range: { line: 13, startLine: 11 }, changed: 'outdated', gone: 'outdated',
+    brace: { line: 7, startLine: null }, braceSwap: { line: 4, startLine: null }, braceGone: 'outdated', stays: { line: 9, startLine: null },
+    hunkSame: { line: 48, startLine: null }, hunkChanged: 'outdated', hunkUnknown: 'unknown',
+  }
+  for (const k of Object.keys(want)) assert(JSON.stringify(got[k]) === JSON.stringify(want[k]), `${k}: ${JSON.stringify(got[k])}, wanted ${JSON.stringify(want[k])}`)
+})
+
 await check('review draft survives closing the overlay', async () => {
   await page.getByRole('button', { name: 'Submit review' }).click()
   await settle()

@@ -47,32 +47,34 @@ export function place(c: ReviewComment, lines: string[] | null, hunks: Hunk[]): 
     if (!wanted.length || wanted.some(([no]) => !shown.has(no))) return 'unknown'
     return wanted.every(([no, t]) => shown.get(no) === t) ? here : 'outdated'
   }
-  // The file ends before the comment's last line.
-  if (c.line > lines.length) return 'outdated'
-  if (!whole) return count > SNIPPET_LINES || lines[c.line - 1] === code[code.length - 1] ? here : 'outdated'
+  // (A file that ends before the comment's last line does not have it there.)
+  if (!whole) return c.line <= lines.length && (count > SNIPPET_LINES || lines[c.line - 1] === code[code.length - 1]) ? here : 'outdated'
   const at = (i: number) => code.every((t, k) => lines[i + k] === t)
   const around = (i: number) => {
     if (!c.context) return false
     const [b, a] = contextOf(lines, i + 1, i + count)
     return same(b, c.context[0]) && same(a, c.context[1])
   }
-  const stays = at(start - 1)
-  // Where it was, with the same lines around it (or none saved to tell by).
-  if (stays && (!c.context || around(start - 1))) return here
-  // The same code at one other place, or at one place with the same lines around it. Code that is
-  // still on its line stays there unless exactly one other place has its surroundings (a `}` that
-  // another `}` moved onto).
-  const found: number[] = []
-  for (let i = 0; i + count <= lines.length; i++) if (at(i)) found.push(i)
-  const alike = found.filter(around)
-  // A lone match with other lines around it is taken for the same code only when it can hardly be
-  // other code: several lines, a long line, or half of its surroundings (a lone `}` could be any).
-  const likely = (i: number) => {
-    if (!c.context || code.length > 1 || code[0].trim().length >= 20) return true
+  /** The lines before it, or the lines after it, are the saved ones. */
+  const half = (i: number) => {
+    if (!c.context) return false
     const [b, a] = contextOf(lines, i + 1, i + count)
     return (c.context[0].length > 0 && same(b, c.context[0])) || (c.context[1].length > 0 && same(a, c.context[1]))
   }
-  const to = alike.length === 1 ? alike[0] : stays ? start - 1 : found.length === 1 && likely(found[0]) ? found[0] : -1
+  const stays = c.line <= lines.length && at(start - 1)
+  // Where it was, with the lines of one side at least still around it (or none saved to tell by).
+  if (stays && (!c.context || around(start - 1) || half(start - 1))) return here
+  // Elsewhere: the one place with the same lines around it, or with those of one side (at the
+  // file's start or end, or next to an edit, the other side differs). Failing that, code still on
+  // its line stays (a `}` among others), and a lone match is taken for the same code only when it
+  // can hardly be other code: several lines, or a long one.
+  const found: number[] = []
+  for (let i = 0; i + count <= lines.length; i++) if (at(i)) found.push(i)
+  const one = (list: number[]) => (list.length === 1 ? list[0] : -1)
+  let to = one(found.filter(around))
+  if (to < 0) to = one(found.filter(half))
+  if (to < 0 && stays) to = start - 1
+  if (to < 0 && found.length === 1 && (!c.context || code.length > 1 || code[0].trim().length >= 20)) to = found[0]
   if (to < 0) return 'outdated'
   return { line: to + count, startLine: c.startLine == null ? null : to + 1 }
 }

@@ -64,8 +64,17 @@ export function ConversationTab() {
     useStore.getState().setPanel('comments')
   }
   // In the order things happened: a review sits after the last commit made before it.
-  const slotOf = (at: string) => s.commits.reduce((slot, c, k) => (Date.parse(c.committerDate || c.date) <= Date.parse(at) ? k + 1 : slot), 0)
-  const reviewsBefore = (i: number) => rounds.filter(([, list]) => slotOf(list[0].submittedAt) === i)
+  const slots = useMemo(() => {
+    const dates = s.commits.map((c) => Date.parse(c.committerDate || c.date))
+    const by = new Map<number, Array<[number, ReviewThread[]]>>()
+    for (const r of rounds) {
+      const at = Date.parse(r[1][0].submittedAt)
+      const slot = dates.reduce((n, d, k) => (d <= at ? k + 1 : n), 0)
+      by.set(slot, [...(by.get(slot) ?? []), r])
+    }
+    return by
+  }, [rounds, s.commits])
+  const reviewsBefore = (i: number) => slots.get(i) ?? []
   const review = ([round, list]: [number, ReviewThread[]]) => {
     const resolved = list.filter((t) => t.resolved).length
     const old = list.filter((t) => outdated[t.id]).length
