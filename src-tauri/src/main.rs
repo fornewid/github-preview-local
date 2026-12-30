@@ -367,9 +367,13 @@ impl AppState {
         // After the submit, a save still on its way keeps what it says except the comments: none
         // is pending any more, and the threads are the ones saved with the review.
         if self.submitted.load(Ordering::SeqCst) {
-            let threads = saved.as_mut().and_then(|st| st.get_mut("threads").map(serde_json::Value::take));
             let sent = self.sent.lock().map(|s| s.clone()).unwrap_or_default();
             drop_sent(&mut state, &sent);
+            // Pending comments another page saved meanwhile stay too.
+            if let Some(saved) = &saved {
+                keep_pending(&mut state, saved);
+            }
+            let threads = saved.as_mut().and_then(|st| st.get_mut("threads").map(serde_json::Value::take));
             if let Some(obj) = state.as_object_mut() {
                 if let Some(threads) = threads {
                     obj.insert("threads".into(), threads);
@@ -618,6 +622,17 @@ impl StateLock {
 fn drop_sent(state: &mut serde_json::Value, sent: &[String]) {
     if let Some(drafts) = state.get_mut("drafts").and_then(serde_json::Value::as_array_mut) {
         drafts.retain(|d| !d["id"].as_str().is_some_and(|id| sent.iter().any(|s| s == id)));
+    }
+}
+
+/// Adds the pending comments `saved` has and `state` does not (by id) to `state`.
+fn keep_pending(state: &mut serde_json::Value, saved: &serde_json::Value) {
+    let Some(old) = saved.get("drafts").and_then(serde_json::Value::as_array) else { return };
+    let Some(obj) = state.as_object_mut() else { return };
+    let drafts = obj.entry("drafts").or_insert_with(|| serde_json::json!([]));
+    if let Some(drafts) = drafts.as_array_mut() {
+        let missing: Vec<_> = old.iter().filter(|o| !drafts.iter().any(|d| d["id"] == o["id"])).cloned().collect();
+        drafts.extend(missing);
     }
 }
 
@@ -1189,6 +1204,15 @@ mod tests {
         drop_sent(&mut state, &[]);
         assert_eq!(state["drafts"], json!([{ "id": "b" }]));
         drop_sent(&mut json!({}), &["a".to_string()]);
+        // A late save after the submit: what another page saved as pending meanwhile stays.
+        let saved = json!({ "drafts": [{ "id": "b", "body": "saved" }, { "id": "z" }] });
+        let mut late = json!({ "drafts": [{ "id": "b", "body": "late" }] });
+        keep_pending(&mut late, &saved);
+        assert_eq!(late["drafts"], json!([{ "id": "b", "body": "late" }, { "id": "z" }]));
+        let mut none = json!({ "viewed": {} });
+        keep_pending(&mut none, &saved);
+        assert_eq!(none["drafts"].as_array().unwrap().len(), 2);
+        keep_pending(&mut late, &json!({}));
     }
 
     #[test]
