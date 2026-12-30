@@ -62,18 +62,18 @@ export function place(c: ReviewComment, lines: string[] | null, hunks: Hunk[]): 
     return (c.context[0].length > 1 && same(b, c.context[0])) || (c.context[1].length > 1 && same(a, c.context[1]))
   }
   const stays = c.line <= lines.length && at(start - 1)
-  // Where it was, with the same lines around it (or none saved to tell by).
-  if (stays && (!c.context || around(start - 1))) return here
-  // Else the one place with the same lines around it. Else where it was, if the lines of one side
-  // are still there (the other side was edited). Else the one place with the lines of one side (at
-  // the file's start or end the other side differs). Failing all that, code still on its line
-  // stays (a `}` among others), and a lone match is taken for the same code only when it can
-  // hardly be other code: several lines, or a long one.
+  // Where it was, with the same lines around it, or those of one side (the other was edited), or
+  // none saved to tell by. Staying is the least surprising: text alone cannot tell a copy from the
+  // original.
+  if (stays && (!c.context || around(start - 1) || half(start - 1))) return here
+  // Else the one place with the same lines around it, or with the lines of one side (at the
+  // file's start or end the other side differs). Failing that, code still on its line stays (a
+  // `}` among others), and a lone match is taken for the same code only when it can hardly be
+  // other code: several lines, or a long one.
   const found: number[] = []
   for (let i = 0; i + count <= lines.length; i++) if (at(i)) found.push(i)
   const one = (list: number[]) => (list.length === 1 ? list[0] : -1)
   let to = one(found.filter(around))
-  if (to < 0 && stays && half(start - 1)) to = start - 1
   if (to < 0) to = one(found.filter(half))
   if (to < 0 && stays) to = start - 1
   if (to < 0 && found.length === 1 && (!c.context || code.length > 1 || code[0].trim().length >= 20)) to = found[0]

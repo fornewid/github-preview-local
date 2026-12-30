@@ -511,9 +511,9 @@ await check('placing a saved comment: same line, moved code, look-alike lines, c
     // Its function is deleted: the `}` of the one before is other code, though a `}` follows both.
     const nested = ['class A {', 'fun y() {', 'y1()', '}', 'fun z() {', 'z1()', '}', '}']
     out.nestedGone = place(comment(nested, 7, 7), nested.filter((_, i) => i < 4 || i > 6), [])
-    // A copy inserted above with other lines after it: the place with all its surroundings wins.
-    const copy = ['a', 'b', 'c', 'X', 'd', 'e', 'f']
-    out.copyAbove = place(comment(copy, 4, 4), ['a', 'b', 'c', 'X', 'N1', 'N2', 'N3', '}', ...copy], [])
+    // A twin block elsewhere with every line around it, and the line after the comment edited: it stays.
+    const twins = ['p', 'q', 'r', 'x()', 's', 't', 'u', 'p', 'q', 'r', 'x()', 's', 't', 'u']
+    out.twinStays = place(comment(twins, 4, 4), twins.map((l, i) => (i === 4 ? 's2' : l)), [])
     // No file text: the diff's lines answer for the lines they show.
     const hunks = [{ lines: [{ type: 'add', oldNo: null, newNo: 48, text: old[47] }] }]
     out.hunkSame = place(comment(old, 48, 48), null, hunks)
@@ -524,7 +524,7 @@ await check('placing a saved comment: same line, moved code, look-alike lines, c
   const want = {
     same: { line: 48, startLine: null }, shrunk: { line: 43, startLine: null }, range: { line: 13, startLine: 11 }, changed: 'outdated', gone: 'outdated',
     brace: { line: 7, startLine: null }, braceSwap: { line: 4, startLine: null }, braceGone: 'outdated', stays: { line: 9, startLine: null },
-    nestedGone: 'outdated', copyAbove: { line: 12, startLine: null },
+    nestedGone: 'outdated', twinStays: { line: 4, startLine: null },
     hunkSame: { line: 48, startLine: null }, hunkChanged: 'outdated', hunkUnknown: 'unknown',
   }
   for (const k of Object.keys(want)) assert(JSON.stringify(got[k]) === JSON.stringify(want[k]), `${k}: ${JSON.stringify(got[k])}, wanted ${JSON.stringify(want[k])}`)
