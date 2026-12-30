@@ -508,6 +508,12 @@ await check('placing a saved comment: same line, moved code, look-alike lines, c
     // Still on its line, one line next to it edited: it stays (even with a twin block elsewhere).
     const twin = ['a', 'b', 'x()', 'c', 'd', 'e', 'a', 'b', 'x()', 'c', 'd', 'e']
     out.stays = place(comment(twin, 9, 9), twin.map((l, i) => (i === 9 ? 'c2' : l)), [])
+    // Its function is deleted: the `}` of the one before is other code, though a `}` follows both.
+    const nested = ['class A {', 'fun y() {', 'y1()', '}', 'fun z() {', 'z1()', '}', '}']
+    out.nestedGone = place(comment(nested, 7, 7), nested.filter((_, i) => i < 4 || i > 6), [])
+    // A copy inserted above with other lines after it: the place with all its surroundings wins.
+    const copy = ['a', 'b', 'c', 'X', 'd', 'e', 'f']
+    out.copyAbove = place(comment(copy, 4, 4), ['a', 'b', 'c', 'X', 'N1', 'N2', 'N3', '}', ...copy], [])
     // No file text: the diff's lines answer for the lines they show.
     const hunks = [{ lines: [{ type: 'add', oldNo: null, newNo: 48, text: old[47] }] }]
     out.hunkSame = place(comment(old, 48, 48), null, hunks)
@@ -518,6 +524,7 @@ await check('placing a saved comment: same line, moved code, look-alike lines, c
   const want = {
     same: { line: 48, startLine: null }, shrunk: { line: 43, startLine: null }, range: { line: 13, startLine: 11 }, changed: 'outdated', gone: 'outdated',
     brace: { line: 7, startLine: null }, braceSwap: { line: 4, startLine: null }, braceGone: 'outdated', stays: { line: 9, startLine: null },
+    nestedGone: 'outdated', copyAbove: { line: 12, startLine: null },
     hunkSame: { line: 48, startLine: null }, hunkChanged: 'outdated', hunkUnknown: 'unknown',
   }
   for (const k of Object.keys(want)) assert(JSON.stringify(got[k]) === JSON.stringify(want[k]), `${k}: ${JSON.stringify(got[k])}, wanted ${JSON.stringify(want[k])}`)
@@ -675,7 +682,13 @@ await check('under 1076px the file tree opens as a "Files" dialog and closes on 
   assert(await page.locator('.FileTreePane').count() === 0, 'no tree pane at 900px')
   await page.getByRole('button', { name: 'Expand file tree' }).click()
   await settle()
-  const box = await page.getByRole('dialog', { name: 'Files' }).boundingBox()
+  // The sheet slides in: measured once it has come to rest (a busy machine takes longer).
+  const sheet = page.getByRole('dialog', { name: 'Files' })
+  let box = await sheet.boundingBox()
+  for (let i = 0; i < 20 && box && box.x !== 0; i++) {
+    await settle(150)
+    box = await sheet.boundingBox()
+  }
   assert(box && box.x === 0 && Math.round(box.width) === 640, `left sheet 640px, got ${JSON.stringify(box)}`)
   await page.getByRole('dialog').getByRole('treeitem', { name: 'BasicReadMoreTextLayoutTest.kt' }).click()
   await settle(800)

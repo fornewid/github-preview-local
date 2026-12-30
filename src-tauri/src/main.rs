@@ -151,6 +151,8 @@ struct AppState {
     snapshot_ticket: std::sync::atomic::AtomicU64,
     /// The review was taken: later saves (still on their way) must not bring its comments back.
     submitted: AtomicBool,
+    /// The ids of the comments that went out with it (no longer pending).
+    sent: Mutex<Vec<String>>,
     /// The comparison made before the page opened (to say when there is nothing to review), handed
     /// to the page's first load instead of making it again.
     first: Mutex<Option<(Instant, Snapshot)>>,
@@ -196,6 +198,7 @@ impl AppState {
             snapshot_lock: Mutex::new(()),
             snapshot_ticket: std::sync::atomic::AtomicU64::new(0),
             submitted: AtomicBool::new(false),
+            sent: Mutex::new(vec![]),
             first: Mutex::new(None),
             newer_release: Mutex::new(Some(None)),
             update_lock: Mutex::new(()),
@@ -365,8 +368,9 @@ impl AppState {
         // is pending any more, and the threads are the ones saved with the review.
         if self.submitted.load(Ordering::SeqCst) {
             let threads = saved.as_mut().and_then(|st| st.get_mut("threads").map(serde_json::Value::take));
+            let sent = self.sent.lock().map(|s| s.clone()).unwrap_or_default();
+            drop_sent(&mut state, &sent);
             if let Some(obj) = state.as_object_mut() {
-                obj.insert("drafts".into(), serde_json::json!([]));
                 if let Some(threads) = threads {
                     obj.insert("threads".into(), threads);
                 }
@@ -468,16 +472,19 @@ impl AppState {
 
     /// Keeps the review for stdout; the caller ends the run.
     fn submit(&self, result: serde_json::Value, markdown: String) {
-        // Submitted comments must not come back as pending drafts next time.
+        // Submitted comments must not come back as pending drafts next time. One written
+        // meanwhile (another page, or while a push ran) is not part of the review and stays pending.
         let _one = self.state_lock.lock();
+        let sent: Vec<String> = result["comments"].as_array().into_iter().flatten().filter_map(|c| c["id"].as_str().map(String::from)).collect();
+        if let Ok(mut s) = self.sent.lock() {
+            *s = sent.clone();
+        }
         self.submitted.store(true, Ordering::SeqCst);
         let _file = StateLock::take(&self.state_dir);
         if let Some(cur) = self.current() {
             if let Some(mut st) = read_state(&self.state_dir, &cur.snapshot.head.name) {
-                if let Some(obj) = st.as_object_mut() {
-                    obj.insert("drafts".into(), serde_json::json!([]));
-                    let _ = write_state(&self.state_dir, &cur.snapshot.head.name, &st);
-                }
+                drop_sent(&mut st, &sent);
+                let _ = write_state(&self.state_dir, &cur.snapshot.head.name, &st);
             }
         }
         if let Ok(mut r) = self.result.lock() {
@@ -604,6 +611,13 @@ impl StateLock {
         let file = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(state_dir.join("lock")).ok();
         // Unlocked when the file is closed (dropped).
         StateLock(file.filter(|f| f.lock().is_ok()))
+    }
+}
+
+/// Takes the comments that went out with the review (`sent`, their ids) out of `state`'s pending ones.
+fn drop_sent(state: &mut serde_json::Value, sent: &[String]) {
+    if let Some(drafts) = state.get_mut("drafts").and_then(serde_json::Value::as_array_mut) {
+        drafts.retain(|d| !d["id"].as_str().is_some_and(|id| sent.iter().any(|s| s == id)));
     }
 }
 
@@ -1165,6 +1179,16 @@ mod tests {
             drop(held);
             assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "and gets it once the first lets go");
         });
+    }
+
+    #[test]
+    fn a_review_takes_only_its_own_comments_out_of_the_pending_ones() {
+        let mut state = json!({ "drafts": [{ "id": "a" }, { "id": "b" }, { "id": "c" }], "viewed": {} });
+        drop_sent(&mut state, &["a".to_string(), "c".to_string()]);
+        assert_eq!(state["drafts"], json!([{ "id": "b" }]));
+        drop_sent(&mut state, &[]);
+        assert_eq!(state["drafts"], json!([{ "id": "b" }]));
+        drop_sent(&mut json!({}), &["a".to_string()]);
     }
 
     #[test]

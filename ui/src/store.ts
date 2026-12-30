@@ -605,11 +605,14 @@ export const useStore = create<Store>((set, get) => ({
   },
 
   updateComment(id, body) {
+    // The review is going out with the comments as they were.
+    if (get().busy) return
     set((s) => ({ drafts: s.drafts.map((d) => (d.id === id ? { ...d, body } : d)) }))
     persist(get)
   },
 
   deleteComment(id) {
+    if (get().busy) return
     set((s) => ({ drafts: s.drafts.filter((d) => d.id !== id) }))
     persist(get)
   },

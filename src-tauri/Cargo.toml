@@ -2,6 +2,8 @@
 name = "gh-prv-local"
 version = "0.2.13"
 edition = "2021"
+# `File::lock` (the state file's lock).
+rust-version = "1.89"
 description = "Preview your branch as a GitHub pull request, locally — no web server, no round-trips to GitHub."
 license = "MIT"
 repository = "https://github.com/fornewid/github-preview-local"
