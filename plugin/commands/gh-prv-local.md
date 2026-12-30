@@ -39,7 +39,10 @@ for a pull request's base branch and they name another one, tell the user, and r
 with `--base <branch>` added. Review rounds repeat until the user confirms or stops:
 
 - **Changes requested / Review comments**: address every comment (each lists the file, line and
-  code it refers to). Make the code changes, commit them if the branch was committed before, then
+  code it refers to, and an id). Make the code changes, commit them if the branch was committed
+  before, then answer each comment in a sentence or two (what you changed, or why not):
+  `gh-prv-local -C <folder> reply <id> '<answer>'`, one command per comment. The next round shows
+  the answer under the comment. Then
   briefly summarize what you changed per comment. Then open the next round yourself, without
   asking: run the same `gh-prv-local -C <folder> $ARGUMENTS` (plus any `--base` chosen above, and
   `--browser=none` when step 2 added it) again **in the background**, do step 4 again, wait for

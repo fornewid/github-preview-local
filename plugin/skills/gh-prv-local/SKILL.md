@@ -61,8 +61,10 @@ request's base branch (in its CLAUDE.md, contributing guide, …), decide the ba
 When it exits, its stdout is the review:
 
 - `# Pull request preview: Changes requested` / `Review comments` — every comment with
-  `path`, line(s), side, the code snippet and the reviewer's text. Address each one (commit if the
-  branch was committed before), then open the next round without asking: run the same command line
+  `path`, line(s), side, an id, the code snippet and the reviewer's text. Address each one (commit
+  if the branch was committed before) and answer it in a sentence or two (what you changed, or why
+  not) with `gh-prv-local reply <id> '<answer>'` (same `-C` folder; one command per comment): the
+  next round shows the answer in the comment's thread. Then open the next round without asking: run the same command line
   as the first round again, in the background, and handle its result the same way. Ask the user
   instead when a comment needs their decision, or when a round brings back a comment you already
   addressed.
@@ -90,6 +92,7 @@ With `--format json` the outcome is the `event` field: `REQUEST_CHANGES`, `COMME
 gh-prv-local checks [--json] [name...]  # run local checks headless (exit 1 on failure)
 gh-prv-local list-checks                # show configured / auto-detected checks
 gh-prv-local export [--open] [-o file]  # self-contained HTML preview (no server); for SSH / remote sessions
+gh-prv-local reply <id> [text]          # answer a review comment by its id (text, or stdin); shown in its thread next round
 ```
 
 Checks come from `.gh-prv-local.toml` in the repository root:

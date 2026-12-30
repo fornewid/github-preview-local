@@ -4,7 +4,7 @@ import { Dialog, IconButton, SegmentedControl } from '@primer/react'
 import { isThread, shownComments, useStore, viewKey } from '../../store'
 import type { ReviewComment } from '../../types'
 import { Avatar, Markdown } from '../common'
-import { revealFile, ThreadFooter } from './DiffEntry'
+import { revealFile, ThreadFooter, ThreadReply } from './DiffEntry'
 import { clampSidePanel, setSidePanelWidth, SIDE_PANEL, useSidePanelWidth } from '../../layout'
 
 /**
@@ -198,6 +198,7 @@ function PanelComment({ c }: { c: ReviewComment }) {
           {!thread && <span className="Label Label--attention">Pending</span>}
           {outdated && thread && <span className="Label Label--attention">Outdated</span>}
           {thread?.resolved && <span className="Label Label--secondary">Resolved</span>}
+          {thread?.reply && <span className="CommentsPanel-replied">1 reply</span>}
         </span>
         {!open && <span className="CommentsPanel-body">{c.body.split('\n')[0]}</span>}
       </button>
@@ -205,6 +206,7 @@ function PanelComment({ c }: { c: ReviewComment }) {
         <div className="CommentsPanel-detail">
           {c.snippet.length > 0 && <pre className="CommentsPanel-code">{c.snippet.join('\n')}</pre>}
           <Markdown source={c.body} />
+          {thread?.reply && <ThreadReply reply={thread.reply} />}
           {thread && <ThreadFooter thread={thread} />}
         </div>
       )}

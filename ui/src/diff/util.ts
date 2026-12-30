@@ -84,7 +84,8 @@ export function commitAuthors(c: Commit) {
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
-export function shortDate(iso: string) {
+/** `Nov 12` (with the year when it is not this one), from an ISO date or milliseconds. */
+export function shortDate(iso: string | number) {
   const d = new Date(iso)
   const now = new Date()
   const s = `${MONTHS[d.getMonth()]} ${d.getDate()}`

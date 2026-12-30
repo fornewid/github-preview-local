@@ -97,6 +97,14 @@ enum Cmd {
     },
     /// List the checks that would run
     ListChecks,
+    /// Answer a comment of a submitted review: the next review shows the reply in the comment's
+    /// thread (for the agent that addressed it)
+    Reply {
+        /// The comment's id, as the review printed it
+        id: String,
+        /// The reply, in Markdown (read from stdin when left out or `-`)
+        text: Option<String>,
+    },
     /// Replace this binary with the latest release (or VERSION), checked against its SHA-256, and
     /// update the Claude Code plugin if it is installed. (A review looks for a newer release and
     /// offers it in the page; GH_PRV_LOCAL_UPDATE_CHECK=0 turns that off.)
@@ -345,11 +353,16 @@ impl AppState {
         }
         let Some(cur) = self.current() else { return Ok(()) };
         let _one = self.state_lock.lock().map_err(|e| e.to_string())?;
+        let mut state = state.clone();
+        let mut saved = read_state(&self.state_dir, &cur.snapshot.head.name);
+        // A reply saved meanwhile (`gh-prv-local reply`) is not the page's to drop.
+        if let Some(saved) = &saved {
+            keep_replies(&mut state, saved);
+        }
         // After the submit, a save still on its way keeps what it says except the comments: none
         // is pending any more, and the threads are the ones saved with the review.
-        let mut state = state.clone();
         if self.submitted.load(Ordering::SeqCst) {
-            let threads = read_state(&self.state_dir, &cur.snapshot.head.name).and_then(|mut st| st.get_mut("threads").map(serde_json::Value::take));
+            let threads = saved.as_mut().and_then(|st| st.get_mut("threads").map(serde_json::Value::take));
             if let Some(obj) = state.as_object_mut() {
                 obj.insert("drafts".into(), serde_json::json!([]));
                 if let Some(threads) = threads {
@@ -559,17 +572,63 @@ fn read_state(state_dir: &Path, branch: &str) -> Option<serde_json::Value> {
 }
 
 fn write_state(state_dir: &Path, branch: &str, state: &serde_json::Value) -> Result<(), String> {
-    let p = state_file(state_dir, branch);
+    write_state_file(&state_file(state_dir, branch), state)
+}
+
+fn write_state_file(p: &Path, state: &serde_json::Value) -> Result<(), String> {
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     // Its own temporary file, so two runs on the branch never mix their writes.
     let tmp = p.with_extension(format!("{}.tmp", unique_name("json")));
-    let written = std::fs::write(&tmp, serde_json::to_vec_pretty(state).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &p));
+    let written = std::fs::write(&tmp, serde_json::to_vec_pretty(state).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, p));
     if written.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
     written.map_err(|e| e.to_string())
+}
+
+/// Threads of `state` take the reply `saved` has for them: only `gh-prv-local reply` writes
+/// replies, so the saved one is never older than the page's.
+fn keep_replies(state: &mut serde_json::Value, saved: &serde_json::Value) {
+    use serde_json::Value;
+    let (Some(threads), Some(old)) = (state.get_mut("threads").and_then(Value::as_array_mut), saved.get("threads").and_then(Value::as_array)) else { return };
+    for t in threads {
+        let reply = old.iter().find(|o| o["id"] == t["id"]).and_then(|o| o.get("reply")).filter(|r| !r.is_null());
+        if let (Some(reply), Some(t)) = (reply, t.as_object_mut()) {
+            t.insert("reply".into(), reply.clone());
+        }
+    }
+}
+
+/// `gh-prv-local reply`: saves the answer to a submitted comment with its thread, whichever
+/// branch of the repository it was made on (ids are random). Says where the comment is.
+fn save_reply(state_dir: &Path, id: &str, body: &str) -> Result<String, String> {
+    let unknown = || format!("no submitted review comment has the id `{id}` in this repository (the review gh-prv-local printed names each comment's id)");
+    let body = body.trim();
+    if body.is_empty() {
+        return Err("the reply is empty".into());
+    }
+    let mut files: Vec<PathBuf> = std::fs::read_dir(state_dir)
+        .map_err(|_| unknown())?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("state-") && n.ends_with(".json")))
+        .collect();
+    files.sort();
+    for p in files {
+        let Some(mut st) = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else { continue };
+        let Some(t) = st.get_mut("threads").and_then(|t| t.as_array_mut()).and_then(|ts| ts.iter_mut().find(|t| t["id"] == id)) else { continue };
+        let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        let place = match (t["path"].as_str().unwrap_or("?"), t["line"].as_u64().unwrap_or(0)) {
+            (path, 0) => format!("`{path}`"),
+            (path, line) => format!("`{path}` line {line}"),
+        };
+        t["reply"] = serde_json::json!({ "body": body, "at": at });
+        write_state_file(&p, &st)?;
+        return Ok(place);
+    }
+    Err(unknown())
 }
 
 /// `<prefix>-<pid>-<nanoseconds>`: a file name no other gh-prv-local run picks at the same time.
@@ -893,6 +952,14 @@ fn main() {
             }
             std::process::exit(if failed > 0 { 1 } else { 0 });
         }
+        Some(Cmd::Reply { id, text }) => {
+            let text = match text.filter(|t| t != "-") {
+                Some(t) => t,
+                None => std::io::read_to_string(std::io::stdin()).unwrap_or_else(|e| fail(e)),
+            };
+            let place = save_reply(&git.git_path(STATE_DIR), &id, &text).unwrap_or_else(|e| fail(e));
+            println!("Reply saved for the comment on {place}: the next review shows it in the comment's thread.");
+        }
         Some(Cmd::Update { .. }) => unreachable!("handled before the repository is opened"),
         // The self-tests exercise the native window.
         None if cli.window || selftest_mode().is_some() => run_window(git, opts, cli.format),
@@ -1013,4 +1080,44 @@ fn run_window(git: Git, opts: Options, format: Format) {
             handle.state::<Arc<AppState>>().finish();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reply_is_saved_with_its_thread_on_any_branch() {
+        let dir = testutil::TempDir::new();
+        write_state(&dir, "main", &json!({ "drafts": [], "threads": [{ "id": "aaaa1111", "path": "a.rs", "line": 3 }] })).unwrap();
+        write_state(&dir, "feature/x", &json!({ "drafts": [{ "id": "dddd4444" }], "threads": [{ "id": "bbbb2222", "path": "b.rs", "line": 0 }] })).unwrap();
+        assert_eq!(save_reply(&dir, "bbbb2222", " Done in 1a2b3c4.\n").unwrap(), "`b.rs`");
+        assert_eq!(save_reply(&dir, "aaaa1111", "No: it is used below.").unwrap(), "`a.rs` line 3");
+        let st = read_state(&dir, "feature/x").unwrap();
+        assert_eq!(st["threads"][0]["reply"]["body"], "Done in 1a2b3c4.");
+        assert!(st["threads"][0]["reply"]["at"].as_u64().unwrap() > 0);
+        assert_eq!(st["drafts"][0]["id"], "dddd4444", "the rest of the state is kept");
+        // A later reply replaces the earlier one.
+        save_reply(&dir, "bbbb2222", "Changed my mind.").unwrap();
+        assert_eq!(read_state(&dir, "feature/x").unwrap()["threads"][0]["reply"]["body"], "Changed my mind.");
+        // Only submitted comments have a thread; an empty reply is refused.
+        assert!(save_reply(&dir, "dddd4444", "x").unwrap_err().contains("dddd4444"));
+        assert!(save_reply(&dir, "aaaa1111", "  ").is_err());
+        assert!(save_reply(&dir.join("missing"), "aaaa1111", "x").is_err());
+    }
+
+    #[test]
+    fn a_page_save_keeps_replies_it_does_not_know() {
+        let saved = json!({ "threads": [{ "id": "a", "reply": { "body": "done", "at": 1 } }, { "id": "b", "reply": { "body": "old", "at": 1 } }, { "id": "c" }] });
+        let mut state = json!({ "threads": [{ "id": "a" }, { "id": "b", "reply": { "body": "stale", "at": 0 } }, { "id": "c", "reply": null }, { "id": "d" }] });
+        keep_replies(&mut state, &saved);
+        assert_eq!(state["threads"][0]["reply"]["body"], "done");
+        assert_eq!(state["threads"][1]["reply"]["body"], "old", "the page's copy is the older one");
+        assert!(state["threads"][2]["reply"].is_null());
+        assert!(state["threads"][3].get("reply").is_none());
+        // No threads on either side: nothing to do.
+        keep_replies(&mut json!({}), &saved);
+        keep_replies(&mut state, &json!({}));
+    }
 }

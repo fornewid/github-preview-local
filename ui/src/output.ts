@@ -74,13 +74,20 @@ export function formatReview(r: ReviewResult, s: Snapshot): string {
   }
   if (n) {
     out.push('', '## Comments')
+    if (r.event !== 'CONFIRM')
+      out.push(
+        '',
+        'Each comment has an id. Once you have dealt with one, answer it in a sentence or two (what you changed, or why not) with ' +
+          '`gh-prv-local reply <id> "<answer>"` (run in the same folder): the next review shows the answer in the comment\'s thread.',
+      )
     r.comments.forEach((c, i) => {
       const at = c.view ? ` in commit range ${c.view}` : c.commit !== r.head.sha ? ` at commit ${c.commit.slice(0, 7)}` : ''
-      if (c.line === 0) out.push('', `### ${i + 1}. \`${c.path}\` (whole file)${at}`)
+      const id = ` · id \`${c.id}\``
+      if (c.line === 0) out.push('', `### ${i + 1}. \`${c.path}\` (whole file)${at}${id}`)
       else {
         const lines = c.startLine && c.startLine !== c.line ? `lines ${c.startLine}-${c.line}` : `line ${c.line}`
         const side = c.side === 'LEFT' ? 'old/deleted side' : 'new side'
-        out.push('', `### ${i + 1}. \`${c.path}\` ${lines} (${side})${at}`)
+        out.push('', `### ${i + 1}. \`${c.path}\` ${lines} (${side})${at}${id}`)
       }
       if (c.snippet.length) {
         const lang = FENCE_LANG[extOf(c.path)] ?? ''

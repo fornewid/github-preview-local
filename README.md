@@ -132,6 +132,8 @@ gh-prv-local -C path/to/repo         # run in another repository (or worktree); 
 gh-prv-local export [--open] [-o f]  # self-contained HTML (UI + data), opens from disk — for SSH/remote
 gh-prv-local checks [--json] [name]  # run local checks headless (exit 1 on failure)
 gh-prv-local list-checks             # show configured / auto-detected checks
+gh-prv-local reply <id> [text]       # answer a comment of a submitted review (text, or stdin): the next
+                                     # review shows the answer in the comment's thread
 gh-prv-local update [version]        # install the latest release (or that one) and update the plugin
 ```
 
@@ -162,6 +164,9 @@ level is remembered); in a browser tab (and an export) use the browser's zoom.
   conversation* folds one away. A thread whose code changed or is gone is **Outdated**: it leaves
   the diff and stays in the *Comments* panel, with the code it was made on. *Conversation* lists
   the reviews so far.
+- The printed review names each comment by an id. The agent answers a comment with
+  `gh-prv-local reply <id> "<what it did>"`; the next round shows the answer under the comment,
+  as the author's reply.
 - *All commits* → *Changes since your last review* shows only the commits added since you last
   submitted a review. A commit's title (in *Commits* or *Conversation*) shows just that commit.
 - Cmd/Ctrl + F: the browser's find in a browser tab. The native window opens its own find bar:
@@ -178,11 +183,13 @@ Example output:
 
 `fix/126-intrinsic-measurements` (872122b) → `main` (merge-base 61dfeb4) · 2 files · 1 comment
 
-The reviewer requested changes. Address every comment below, then run `gh-prv-local` again to request another review.
+The reviewer requested changes. Address every comment below, then run `gh-prv-local` again (the same command line, plus any --base you chose) for the next review.
 
 ## Comments
 
-### 1. `readmore-foundation/.../BasicReadMoreText.kt` line 27 (new side)
+Each comment has an id. Once you have dealt with one, answer it in a sentence or two (what you changed, or why not) with `gh-prv-local reply <id> "<answer>"` (run in the same folder): the next review shows the answer in the comment's thread.
+
+### 1. `readmore-foundation/.../BasicReadMoreText.kt` line 27 (new side) · id `k3x9q2ab`
 ```diff
 +import androidx.compose.runtime.mutableIntStateOf
 ```

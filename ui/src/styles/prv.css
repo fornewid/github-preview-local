@@ -1185,6 +1185,15 @@ div[data-component='ActionMenu.Overlay'] {
 .ReviewComment-edit {
   margin-top: 8px;
 }
+.ReviewComment--reply {
+  border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+.CommentsPanel-detail .ReviewComment--reply {
+  padding: 8px 0 0;
+}
+.CommentsPanel-replied {
+  color: var(--fgColor-muted);
+}
 .ReviewThread-footer {
   display: flex;
   gap: 8px;

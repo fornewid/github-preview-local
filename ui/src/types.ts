@@ -137,6 +137,8 @@ export interface ReviewThread extends ReviewComment {
   submittedAt: string
   event: ReviewEvent
   resolved?: boolean
+  /** The agent's answer (`gh-prv-local reply <id>`), shown under the comment; `at` in ms. */
+  reply?: { body: string; at: number } | null
 }
 
 export interface PersistedState {

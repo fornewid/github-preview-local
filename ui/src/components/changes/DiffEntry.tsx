@@ -1034,7 +1034,23 @@ export function Thread({ c }: { c: ReviewComment }) {
           <Markdown source={c.body} className="ReviewComment-body" />
         )}
       </div>
+      {thread?.reply && <ThreadReply reply={thread.reply} />}
       {thread && <ThreadFooter thread={thread} onHide={thread.resolved ? () => setShown(false) : undefined} />}
+    </div>
+  )
+}
+
+/** The agent's answer to a thread's comment (`gh-prv-local reply`), as the author's reply on github.com. */
+export function ThreadReply({ reply }: { reply: NonNullable<ReviewThread['reply']> }) {
+  return (
+    <div className="ReviewComment ReviewComment--reply">
+      <div className="ReviewComment-header">
+        <Avatar name="Agent" size={24} />
+        <strong className="ReviewComment-author">agent</strong>
+        <Label variant="secondary">Author</Label>
+        <span className="ReviewComment-meta">on {shortDate(reply.at)}</span>
+      </div>
+      <Markdown source={reply.body} className="ReviewComment-body" />
     </div>
   )
 }

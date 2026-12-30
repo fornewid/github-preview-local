@@ -7,7 +7,7 @@
 // the state of its branch is written.
 //
 //   node browser-test.mjs <gh-prv-local binary> <repository> [base=main]
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -32,6 +32,7 @@ function start(port, extra = [], env = {}) {
 const tokenOf = async (url) => (await (await fetch(url.split('/?')[0] + '/api/session', { method: 'POST', headers: { 'X-Prv-Code': url.split('code=')[1] } })).json()).ok
 
 // 1. Submit a review from the tab.
+let firstReview = ''
 {
   const run = start(19611)
   const url = await run.url
@@ -142,7 +143,38 @@ const tokenOf = async (url) => (await (await fetch(url.split('/?')[0] + '/api/se
   const saved = await tab.evaluate(() => JSON.parse(localStorage.getItem('prv:settings') ?? '{}').closeTab)
   check('ticking it is saved for the next review (this tab stays)', saved === true && !tab.isClosed())
   check('no request to any other host', external.length === 0, external.join(', '))
+  firstReview = run.out()
   await browser.close()
+}
+
+// 1b. The agent answers the comment by the id the review printed; the next round shows the comment
+// as a thread with the answer under it, and a save from the page keeps the answer.
+{
+  const id = firstReview.match(/· id `([a-z0-9]+)`/)?.[1]
+  check('the review names each comment by an id and says how to answer', !!id && firstReview.includes('gh-prv-local reply <id>'), firstReview.slice(0, 400))
+  const reply = (args, input) => spawnSync(bin, ['-C', repo, 'reply', ...args], { input, encoding: 'utf8' })
+  const said = reply([id ?? 'none', 'Fixed in the **next** commit.'])
+  check('`reply <id> <text>` saves the answer', said.status === 0 && /Reply saved for the comment on `/.test(said.stdout), said.stdout + said.stderr)
+  const unknown = reply(['nosuchid', 'x'])
+  check('an unknown id is refused', unknown.status === 1 && /no submitted review comment has the id `nosuchid`/.test(unknown.stderr), unknown.stderr)
+  const run = start(19616)
+  const url = await run.url
+  const { browser, page: tab } = await openChrome({ width: 1440, height: 900 })
+  await tab.goto(url)
+  await tab.waitForSelector(`#comment-${id}`, { timeout: 20000 }).catch(() => {})
+  const thread = tab.locator(`#comment-${id}`)
+  const text = (await thread.count()) ? await thread.innerText() : ''
+  check('the next round shows the comment as a thread with the answer', text.includes('From the browser tab') && text.includes('Fixed in the next commit.') && text.includes('Author') && !text.includes('Pending'), text)
+  // From stdin, replacing the first answer, while the page is open: the page's next save keeps it.
+  const again = reply([id ?? 'none'], 'Reverted instead.\n')
+  await thread.getByRole('button', { name: 'Resolve conversation' }).click()
+  await tab.waitForTimeout(800)
+  const saved = await tab.evaluate(async (token) => (await (await fetch('/api/load_state', { method: 'POST', headers: { 'X-Prv-Token': token, 'Content-Type': 'application/json' }, body: '{}' })).json()).ok, await tokenOf(url))
+  const t = saved.threads.find((x) => x.id === id)
+  check('an answer from stdin replaces it, and a save from the open page keeps it', again.status === 0 && t?.resolved === true && t?.reply?.body === 'Reverted instead.', JSON.stringify(t))
+  await browser.close()
+  run.p.kill()
+  await run.exit
 }
 
 // 2. Close the tab: the run goes on and says where to open the page again; opened again, the
