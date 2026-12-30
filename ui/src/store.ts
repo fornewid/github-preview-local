@@ -138,10 +138,11 @@ export const openComments = (s: Pick<Store, 'drafts' | 'threads'>) => s.drafts.l
 
 /**
  * The comments shown on the diff in `view`: made in that view (all changes, or the commit range),
- * threads before pending ones, without the outdated ones (the comments panel has those).
+ * threads before pending ones, and only those whose code is still there (the comments panel has
+ * the outdated ones). One not judged yet (its file's text is on its way) waits.
  */
 export const shownComments = (s: Pick<Store, 'drafts' | 'threads' | 'outdated'>, path: string, view: string) =>
-  [...s.threads, ...s.drafts].filter((c) => c.path === path && (c.view ?? '') === view && (!isThread(c) || s.outdated[c.id] === false))
+  [...s.threads, ...s.drafts].filter((c) => c.path === path && (c.view ?? '') === view && s.outdated[c.id] === false)
 
 /** `from..to` for a commit range, '' for all changes. */
 export function viewKey(range: SnapshotQuery) {
@@ -651,7 +652,8 @@ export const useStore = create<Store>((set, get) => ({
     const result: ReviewResult = {
       event,
       body,
-      comments: drafts,
+      // A pending comment whose code changed before the review went out says so.
+      comments: drafts.map((d) => (get().outdated[d.id] ? { ...d, outdated: true } : d)),
       base: snapshot.base,
       head: snapshot.head,
       mergeBase: snapshot.mergeBase,

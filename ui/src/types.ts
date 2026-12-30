@@ -128,6 +128,8 @@ export interface ReviewComment {
   view?: string | null
   /** The lines before and after the commented ones then: tells the same code apart once it moved. */
   context?: [string[], string[]] | null
+  /** In a review's result: the code changed after the comment was written (it was still pending). */
+  outdated?: boolean
 }
 
 /** A comment of a submitted review: it stays on the branch as a thread, like on a pull request. */

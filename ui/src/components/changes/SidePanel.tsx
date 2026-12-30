@@ -196,7 +196,7 @@ function PanelComment({ c }: { c: ReviewComment }) {
           <Avatar name={author} size={16} />
           <strong>{author}</strong>
           {!thread && <span className="Label Label--attention">Pending</span>}
-          {outdated && thread && <span className="Label Label--attention">Outdated</span>}
+          {outdated && <span className="Label Label--attention">Outdated</span>}
           {thread?.resolved && <span className="Label Label--secondary">Resolved</span>}
           {thread?.reply && <span className="CommentsPanel-replied">1 reply</span>}
         </span>

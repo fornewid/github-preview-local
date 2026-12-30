@@ -425,6 +425,37 @@ await check('Confirm approves in an export too (it pushes nothing without --publ
   await settle()
 })
 
+await check('pending comments restored after the code changed: on their code where it moved, Outdated when it changed', async () => {
+  // As if a commit came between: the line comment's code is one line further up, and another
+  // pending comment's code is gone.
+  await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith('prv:state:'))
+    const st = JSON.parse(localStorage.getItem(key))
+    const line = st.drafts.find((d) => d.body.includes('SuppressLint'))
+    line.line -= 1
+    st.drafts.push({ ...line, id: 'stale001', snippet: ['-this line was rewritten'], body: 'About a line that changed', context: null })
+    localStorage.setItem(key, JSON.stringify(st))
+  })
+  await openExport(page, file, { query: '?diff=split', settings: { treeVisible: false }, clear: false })
+  const s = await page.evaluate(() => {
+    const st = window.__prv.getState()
+    return { line: st.drafts.find((d) => d.body.includes('SuppressLint')).line, outdated: st.outdated.stale001, n: st.drafts.length }
+  })
+  assert(s.line === 18, `the comment is back on its code (line 18): ${s.line}`)
+  assert(s.outdated === true && s.n === 3, `the comment on changed code is outdated: ${JSON.stringify(s)}`)
+  assert((await first().locator('tr.diff-comment-row .ReviewThread').count()) === 1, 'only the comment whose code is there is on the diff')
+  assert(!(await first().innerText()).includes('About a line that changed'), 'the outdated comment is not on the new code')
+  await page.getByRole('button', { name: 'Open comments panel' }).click()
+  await settle()
+  const item = page.locator('.CommentsPanel-list li').filter({ hasText: 'About a line that changed' })
+  const labels = await item.innerText()
+  assert(labels.includes('Pending') && labels.includes('Outdated'), `Pending and Outdated in the panel: ${labels}`)
+  await item.locator('.CommentsPanel-item').click()
+  await settle()
+  assert((await item.locator('.CommentsPanel-code').innerText()).includes('this line was rewritten'), 'the panel shows the code it was written on')
+  await page.getByRole('button', { name: 'Close comments panel' }).first().click()
+})
+
 await check('review draft survives closing the overlay', async () => {
   await page.getByRole('button', { name: 'Submit review' }).click()
   await settle()
@@ -447,7 +478,7 @@ await check('review draft survives closing the overlay', async () => {
   }
 })
 
-await check('submit a review: request changes with both comments', async () => {
+await check('submit a review: request changes with the comments (the outdated one marked)', async () => {
   if (!(await page.locator('.ReviewForm').isVisible())) await page.locator('.ReviewButton').click()
   await settle()
   await page.getByRole('textbox', { name: 'Review body' }).fill('Please address these.')
@@ -457,6 +488,8 @@ await check('submit a review: request changes with both comments', async () => {
   const md = await page.locator('.SubmittedDialog pre').innerText()
   assert(md.includes('Changes requested'), 'headline')
   assert(md.includes('(whole file)') && md.includes('line 18 (old/deleted side)'), 'both comments')
+  assert(/line 17 \(old\/deleted side\) · id `stale001` · outdated/.test(md) && md.includes('(Outdated: the code changed'), 'the outdated comment says so')
+  assert((md.match(/· outdated/g) ?? []).length === 1 && /· id `[a-z0-9]+`\n/.test(md), 'the others carry their id only')
   assert(md.includes('Please address these.'), 'summary')
   assert((await page.locator('.ReviewForm').count()) === 0, 'the review popup closed (it would cover the dialog)')
 })
@@ -470,23 +503,23 @@ await check('earlier reviews: threads stay on their lines, follow moved code, ar
       return { drafts: s.drafts.length, threads: s.threads.map((t) => ({ id: t.id, line: t.line, round: t.round, resolved: !!t.resolved, body: t.body })), outdated: s.outdated }
     })
   let s = await state()
-  assert(s.drafts === 0 && s.threads.length === 2 && s.threads.every((t) => t.round === 1), `submitted comments became threads: ${JSON.stringify(s)}`)
-  assert((await first().locator('.ReviewThread').count()) === 2, 'both threads are on the diff')
+  assert(s.drafts === 0 && s.threads.length === 3 && s.threads.every((t) => t.round === 1), `submitted comments became threads: ${JSON.stringify(s)}`)
+  assert((await first().locator('.ReviewThread').count()) === 2, 'the two threads whose code is there are on the diff')
   assert(!(await first().locator('.ReviewThread').first().innerText()).includes('Pending'), 'a thread is not pending')
-  assert((await page.getByRole('button', { name: 'Open comments panel' }).innerText()).includes('2'), 'the counter counts unresolved threads')
+  assert((await page.getByRole('button', { name: 'Open comments panel' }).innerText()).includes('3'), 'the counter counts unresolved threads')
   // The next round, with the code changed under the comments: the line comment's code is one line
   // further up, and a second line comment's code is gone.
   await page.evaluate(() => {
     const key = Object.keys(localStorage).find((k) => k.startsWith('prv:state:'))
     const st = JSON.parse(localStorage.getItem(key))
-    const line = st.threads.find((t) => t.line > 0)
+    const line = st.threads.find((t) => t.body.includes('SuppressLint'))
     line.line -= 1
     st.threads.push({ ...line, id: 'gone0001', snippet: ['-this code was rewritten'], body: 'About code that changed', context: null })
     localStorage.setItem(key, JSON.stringify(st))
   })
   await openExport(page, file, { query: '?diff=split', settings: { treeVisible: false }, clear: false })
   s = await state()
-  assert(s.threads.find((t) => t.line > 0 && t.id !== 'gone0001').line === 18, `the thread followed its code back to line 18: ${JSON.stringify(s.threads)}`)
+  assert(s.threads.find((t) => t.body.includes('SuppressLint')).line === 18, `the thread followed its code back to line 18: ${JSON.stringify(s.threads)}`)
   assert(s.outdated.gone0001 === true, `the thread whose code changed is outdated: ${JSON.stringify(s.outdated)}`)
   assert((await first().locator('.ReviewThread').count()) === 2, 'the outdated thread is not on the new code')
   assert((await first().locator('tr.diff-comment-row .ReviewThread').count()) === 1, 'the moved thread is on its line')
@@ -499,7 +532,7 @@ await check('earlier reviews: threads stay on their lines, follow moved code, ar
   assert((await item.locator('.CommentsPanel-code').innerText()).includes('this code was rewritten'), 'the panel shows the code it was made on')
   await item.getByRole('button', { name: 'Resolve conversation' }).click()
   await settle()
-  assert((await page.locator('.CommentsPanel-list li').count()) === 2, 'Unresolved leaves the resolved thread out')
+  assert((await page.locator('.CommentsPanel-list li').count()) === 3, 'Unresolved leaves the resolved thread out')
   await page.getByRole('button', { name: 'All', exact: true }).click()
   await settle()
   assert((await item.innerText()).includes('Resolved'), 'All shows it as resolved')
@@ -516,7 +549,7 @@ await check('earlier reviews: threads stay on their lines, follow moved code, ar
   await page.evaluate(() => window.__prv.getState().setTab('conversation'))
   await settle()
   const review = await page.locator('.TimelineItem[data-review="1"]').innerText()
-  assert(/requested changes/.test(review) && review.includes('3 comments, 1 resolved, 1 outdated'), `the review is in the conversation: ${review}`)
+  assert(/requested changes/.test(review) && review.includes('4 comments, 1 resolved, 2 outdated'), `the review is in the conversation: ${review}`)
   await page.evaluate(() => window.__prv.getState().setTab('files'))
 })
 

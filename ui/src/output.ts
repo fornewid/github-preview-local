@@ -82,7 +82,7 @@ export function formatReview(r: ReviewResult, s: Snapshot): string {
       )
     r.comments.forEach((c, i) => {
       const at = c.view ? ` in commit range ${c.view}` : c.commit !== r.head.sha ? ` at commit ${c.commit.slice(0, 7)}` : ''
-      const id = ` · id \`${c.id}\``
+      const id = ` · id \`${c.id}\`${c.outdated ? ' · outdated' : ''}`
       if (c.line === 0) out.push('', `### ${i + 1}. \`${c.path}\` (whole file)${at}${id}`)
       else {
         const lines = c.startLine && c.startLine !== c.line ? `lines ${c.startLine}-${c.line}` : `line ${c.line}`
@@ -99,6 +99,8 @@ export function formatReview(r: ReviewResult, s: Snapshot): string {
         for (const l of c.snippet) out.push(allSame ? l.slice(1) : l)
         out.push(fence)
       }
+      if (c.outdated)
+        out.push('', '(Outdated: the code changed after this comment was written, so the line may be another one now. The snippet is the code it was written on.)')
       out.push('', c.body.trim())
     })
   }

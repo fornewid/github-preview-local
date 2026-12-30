@@ -173,6 +173,9 @@ level is remembered); in a browser tab (and an export) use the browser's zoom.
   Enter / Shift+Enter (or Cmd/Ctrl + G) go through the matches, opening collapsed files on the
   way; Escape closes it.
 - Pending comments, the threads of earlier reviews, *Viewed* state and the last review are saved in `.git/gh-prv-local/` (never committed).
+  A pending comment is restored on its code, not on its line number: when the code changed before
+  the review went out (a new commit, or `--uncommitted`), it follows its lines if they only moved,
+  and is otherwise **Outdated** like a thread (in the *Comments* panel, and marked in the review).
 - *Open in editor* (a file's menu) uses `GH_PRV_LOCAL_EDITOR` (a GUI editor command, such as
   `subl`: it opens without a terminal), else VS Code's `code`, else the system's text editor.
 
