@@ -676,34 +676,35 @@ await check('no horizontal overflow from 320px to 2560px', async () => {
 })
 
 await check('the file tree scrolls to its last file wherever the page is scrolled', async () => {
-  // Two windows: one far shorter than the tree, one a little taller than it (the tree then needs
-  // no scrolling but must not hang below the window).
+  // Two windows: one shorter than the tree, one a little taller than it and the toolbar (the tree
+  // then needs no scrolling but must not hang below the window).
   await width(1280)
   const tree = await page.evaluate(() => document.querySelector('.FileTree').scrollHeight)
-  for (const h of [Math.max(200, Math.min(400, tree - 60)), tree + 5 + 60]) {
+  for (const h of [Math.max(160, Math.min(400, tree - 60)), tree + 5 + 60]) {
     await page.setViewportSize({ width: 1280, height: h })
     await settle(300)
-    // Past the header (the pane sticks under the toolbar), not at the page's end.
-    const y = await page.evaluate(() => {
-      const top = document.querySelector('.FileTreePane').getBoundingClientRect().top + scrollY
-      const y = Math.min(top + 200, document.documentElement.scrollHeight - innerHeight - 200)
-      scrollTo(0, y)
-      return y
-    })
-    assert(y > 0, `${h}px: the page is too short to scroll (${y})`)
-    await settle(300)
-    const at = await page.evaluate(() => {
-      const pane = document.querySelector('.FileTreePane')
-      const files = document.querySelectorAll('.FileTreePane .FileTree-file')
-      // The tree's own scrolling (the part of the pane that scrolls), never the page's.
-      for (let el = files[files.length - 1].parentElement; el && pane.contains(el); el = el.parentElement) el.scrollTop = el.scrollHeight
-      const last = files[files.length - 1].getBoundingClientRect()
-      const hit = document.elementFromPoint(last.left + last.width / 2, last.top + last.height / 2)
-      return { bottom: Math.round(last.bottom), pane: Math.round(pane.getBoundingClientRect().bottom), win: innerHeight, hit: !!hit?.closest('.FileTree-file') }
-    })
-    assert(at.pane <= at.win, `${h}px: the pane ends at ${at.pane}px in a ${at.win}px window`)
-    assert(at.bottom <= at.win, `${h}px: the last file ends at ${at.bottom}px in a ${at.win}px window`)
-    assert(at.hit, `${h}px: the last file is covered`)
+    const end = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)
+    const top = await page.evaluate(() => Math.round(document.querySelector('.FileTreePane').getBoundingClientRect().top + scrollY))
+    assert(end > top + 400, `${h}px: the page is too short to scroll (${end})`)
+    // At the top (only when the pane starts inside the window), where the pane sticks, past it, at the end.
+    for (const y of [...(top < h - 80 ? [0] : []), top - 60, top + 200, end]) {
+      await page.evaluate((y) => scrollTo(0, y), y)
+      await settle(300)
+      const at = await page.evaluate(() => {
+        const pane = document.querySelector('.FileTreePane')
+        const files = document.querySelectorAll('.FileTreePane .FileTree-file')
+        // The tree's own scrolling (the part of the pane that scrolls), never the page's.
+        for (let el = files[files.length - 1].parentElement; el && pane.contains(el); el = el.parentElement) el.scrollTop = el.scrollHeight
+        const last = files[files.length - 1].getBoundingClientRect()
+        const hit = document.elementFromPoint(last.left + last.width / 2, last.top + last.height / 2)
+        return { bottom: Math.round(last.bottom), pane: Math.round(pane.getBoundingClientRect().bottom), win: innerHeight, hit: !!hit?.closest('.FileTree-file'), y: Math.round(scrollY) }
+      })
+      const where = `${h}px window, page at ${at.y}`
+      assert(at.y === Math.round(y), `${where}: the page moved from ${y}`)
+      assert(at.pane <= at.win, `${where}: the pane ends at ${at.pane}px`)
+      assert(at.bottom <= at.win, `${where}: the last file ends at ${at.bottom}px`)
+      assert(at.hit, `${where}: the last file is covered`)
+    }
   }
 })
 

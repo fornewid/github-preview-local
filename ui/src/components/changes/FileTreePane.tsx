@@ -58,6 +58,31 @@ export function FileTreePane({ files, all, onNavigate }: { files: FileDiff[]; al
     const q = text.trim().toLowerCase()
     return q ? files.filter((f) => f.path.toLowerCase().includes(q)) : files
   }, [files, text])
+  // Beside the diffs the pane ends at the window's end wherever the page is scrolled: its height is
+  // the window less where its top is now (under the page header at first, under the toolbar later).
+  useEffect(() => {
+    const pane = onNavigate ? null : document.querySelector<HTMLElement>('.FileTreePane')
+    if (!pane) return
+    let raf = 0
+    const fit = () => {
+      raf = 0
+      pane.style.setProperty('--pane-top', `${Math.max(0, Math.round(pane.getBoundingClientRect().top))}px`)
+    }
+    const later = () => (raf ||= requestAnimationFrame(fit))
+    fit()
+    window.addEventListener('scroll', later, { passive: true })
+    window.addEventListener('resize', later)
+    // The header above can change its height (a title that wraps, a banner).
+    const seen = new ResizeObserver(later)
+    seen.observe(document.body)
+    return () => {
+      window.removeEventListener('scroll', later)
+      window.removeEventListener('resize', later)
+      seen.disconnect()
+      cancelAnimationFrame(raf)
+      pane.style.removeProperty('--pane-top')
+    }
+  }, [onNavigate])
   const tree = useMemo(() => buildTree(shown), [shown])
   const current = useCurrentFile(useMemo(() => shown.map((f) => f.path), [shown]))
   const extCounts = useMemo(() => {
