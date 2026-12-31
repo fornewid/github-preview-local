@@ -488,6 +488,12 @@ div[data-component='ActionMenu.Overlay'] {
   min-width: 0;
   margin-right: 16px;
 }
+/* The pane sticks under the toolbar, and Primer keeps it 100vh high whatever the offset is:
+   without this the end of the tree stays below the window. (The attribute is there to win over
+   Primer's own rule, which comes later with the same weight.) */
+.FileTreePane[data-sticky] {
+  max-height: calc(100vh - var(--toolbar-height));
+}
 .FileTree {
   display: flex;
   flex-direction: column;
